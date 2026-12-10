@@ -1,6 +1,7 @@
 """Command-line interface:  ``bowsim <command> ...``  (or ``python -m bowsim``).
 
     bowsim run examples/glass_recurve.json -o out/        # metrics + report PNG + JSON
+    bowsim run examples/horn_bow_siyah.json -o out/ --gif # + animated shot playback
     bowsim sweep examples/sweeps/setback_vs_backing.json -o sweep.csv -j 4
     bowsim schema > bow.schema.json
     bowsim materials
@@ -58,6 +59,21 @@ def print_summary(res, stream=sys.stdout):
         ("Lateral stability", _fmt(m["lateral_stability_ok"])),
         ("Energy balance check", f"{m['energy_balance_error']:.1e}"),
     ]
+    if m.get("arrow_velocity_m_s") is not None:
+        rows += [
+            ("-- Shot (Newmark-beta) --", ""),
+            ("Arrow velocity", f"{m['arrow_velocity_m_s']:.2f} m/s ({m['arrow_velocity_fps']:.1f} ft/s)"),
+            ("Arrow kinetic energy", f"{m['arrow_energy_J']:.2f} J"),
+            ("Efficiency (KE / A)", f"{m['efficiency']*100:.1f} %"),
+            ("Virtual mass (Klopsteg)", f"{m['virtual_mass_g']:.1f} g"),
+            ("Arrow exit time", f"{m['exit_time_ms']:.2f} ms"),
+            ("Peak string force", f"{m['peak_string_force_N']:.0f} N (x{m['string_force_ratio']:.1f} draw weight), "
+                                  f"{m['peak_string_force_post_exit_N']:.0f} N after exit"),
+            ("Grip: peak |force| / recoil", f"{m['peak_grip_force_N']:.0f} / {m['peak_recoil_N']:.0f} N"),
+            ("Limb 1st frequency", f"{m['limb_frequency_hz']:.1f} Hz"),
+            ("Max dynamic stress utilisation", f"{m['max_stress_utilisation_dynamic']*100:.0f} %"),
+            ("Dynamic energy balance", f"{m['dynamic_energy_error']:.1e}"),
+        ]
     w = max(len(a) for a, _ in rows)
     for a, b in rows:
         p(f"  {a:<{w}}  {b}")
@@ -70,13 +86,14 @@ def print_summary(res, stream=sys.stdout):
         p("  Warnings:")
         for wtxt in res.warnings:
             p(f"    ! {wtxt}")
-    p("  (Arrow velocity / efficiency / virtual mass: dynamic solver, next phase.)")
+    if m.get("arrow_velocity_m_s") is None:
+        p("  (Shot simulation not run.)")
 
 
 def cmd_run(a):
     from .api import simulate
     from .plotting import report_figure
-    res = simulate(a.model, draw_steps=a.steps)
+    res = simulate(a.model, draw_steps=a.steps, dynamics=False if a.static else None)
     print_summary(res)
     if a.output:
         out = Path(a.output)
@@ -86,6 +103,10 @@ def cmd_run(a):
         if not a.no_plot:
             report_figure(res, out / f"{stem}.report.png")
         print(f"\n  wrote {out}/{stem}.results.json" + ("" if a.no_plot else f" and {stem}.report.png"))
+        if a.gif and res.shot is not None and np.isfinite(res.shot.launch_velocity):
+            from .plotting import shot_animation
+            shot_animation(res, out / f"{stem}.shot.gif")
+            print(f"  wrote {out}/{stem}.shot.gif")
 
 
 def cmd_sweep(a):
@@ -141,11 +162,13 @@ def cmd_golden(a):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bowsim", description="Bow physics & design simulator")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run", help="simulate one bow (brace + force-draw)")
+    r = sub.add_parser("run", help="simulate one bow (brace, force-draw, shot)")
     r.add_argument("model")
     r.add_argument("-o", "--output", help="directory for results JSON + report PNG")
     r.add_argument("--steps", type=int, default=None, help="override draw steps")
     r.add_argument("--no-plot", action="store_true")
+    r.add_argument("--static", action="store_true", help="skip the shot simulation")
+    r.add_argument("--gif", action="store_true", help="also write an animated GIF of the shot")
     r.set_defaults(fn=cmd_run)
     s = sub.add_parser("sweep", help="run a parameter sweep spec and rank the designs")
     s.add_argument("spec")

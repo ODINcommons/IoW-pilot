@@ -1,4 +1,4 @@
-"""Interactive bowsim workspace (MVP):  streamlit run app/streamlit_app.py"""
+"""Interactive bowsim workspace:  streamlit run app/streamlit_app.py"""
 
 from __future__ import annotations
 
@@ -14,7 +14,8 @@ import streamlit as st
 import bowsim
 from bowsim.api import set_path, get_path
 from bowsim.metrics import N_PER_LBF
-from bowsim.plotting import plot_geometry, plot_force_draw, plot_energy, plot_stress
+from bowsim.plotting import (plot_geometry, plot_force_draw, plot_energy, plot_stress,
+                             plot_shot_frame, plot_shot_energy, shot_animation)
 from bowsim.statics import SolverError
 
 EXAMPLES = Path(__file__).resolve().parents[1] / "examples"
@@ -25,6 +26,14 @@ st.set_page_config(page_title="bowsim", layout="wide")
 @st.cache_data(show_spinner=False, max_entries=64)
 def run_model(model_json: str):
     return bowsim.simulate(json.loads(model_json))
+
+
+@st.cache_data(show_spinner=False, max_entries=8)
+def shot_gif(model_json: str) -> bytes:
+    import io
+    buf = io.BytesIO()
+    shot_animation(run_model(model_json), buf, fps=12, dpi=60)
+    return buf.getvalue()
 
 
 @st.cache_data(show_spinner=False, max_entries=16)
@@ -81,8 +90,17 @@ d["string"]["strands"] = int(s2.number_input("Strands", 4, 40, int(d["string"]["
 d["arrow"]["mass_g"] = st.sidebar.number_input("Arrow mass [g]", 5.0, 100.0, float(d["arrow"]["mass_g"]), 1.0)
 d["settings"]["safety_factor"] = st.sidebar.number_input("Safety factor", 1.0, 3.0,
                                                          float(d["settings"]["safety_factor"]), 0.1)
+st.sidebar.markdown("**Shot (dynamics)**")
+d["dynamics"]["enabled"] = st.sidebar.toggle("Simulate the shot", bool(d["dynamics"]["enabled"]))
+d1, d2 = st.sidebar.columns(2)
+d["dynamics"]["limb_damping_ratio"] = d1.number_input(
+    "Limb ζ₀", 0.0, 0.2, float(d["dynamics"]["limb_damping_ratio"]), 0.005, format="%.3f",
+    help="Damping ratio of the unbraced limb's first mode (Rayleigh, stiffness-proportional)")
+d["arrow"]["nock_clamp_N"] = d2.number_input("Nock clamp [N]", 0.0, 50.0,
+                                             float(d["arrow"]["nock_clamp_N"]), 0.5)
 
-tab_res, tab_json, tab_sweep, tab_mat = st.tabs(["Results", "Model JSON", "Sweep & rank", "Materials"])
+tab_res, tab_shot, tab_json, tab_sweep, tab_mat = st.tabs(
+    ["Results", "Shot", "Model JSON", "Sweep & rank", "Materials"])
 
 with tab_json:
     st.caption("Full model (editable). Units: mm, degrees, GPa/MPa. Edits here override the sidebar.")
@@ -97,12 +115,24 @@ model_json = json.dumps(d, sort_keys=True)
 
 with tab_res:
     try:
-        with st.spinner("Bracing and drawing…"):
+        with st.spinner("Bracing, drawing and shooting…"):
             res = run_model(model_json)
     except (SolverError, ValueError) as e:
         st.error(f"Simulation failed: {e}")
         st.stop()
     m = res.metrics
+    if m.get("arrow_velocity_m_s") is not None:
+        k = st.columns(6)
+        k[0].metric("Arrow speed", f"{m['arrow_velocity_m_s']:.1f} m/s", f"{m['arrow_velocity_fps']:.0f} ft/s",
+                    delta_color="off")
+        k[1].metric("Efficiency", f"{m['efficiency']*100:.1f} %")
+        k[2].metric("Virtual mass", f"{m['virtual_mass_g']:.1f} g")
+        k[3].metric("Peak string force", f"{m['peak_string_force_N']:.0f} N",
+                    f"×{m['string_force_ratio']:.1f} draw weight", delta_color="off")
+        k[4].metric("Hand recoil peak", f"{m['peak_recoil_N']:.0f} N")
+        k[5].metric("Dynamic stress", f"{m['max_stress_utilisation_dynamic']*100:.0f} %",
+                    "OK" if m["max_stress_utilisation_dynamic"] <= 1 else "over limit",
+                    delta_color="normal" if m["max_stress_utilisation_dynamic"] <= 1 else "inverse")
     k = st.columns(6)
     k[0].metric("Draw weight", f"{m['draw_weight_lbf']:.1f} lbf", f"{m['draw_weight_N']:.0f} N", delta_color="off")
     k[1].metric("Stored energy", f"{m['stored_energy_J']:.1f} J", f"{m['stored_energy_ftlbf']:.1f} ft·lbf", delta_color="off")
@@ -141,6 +171,39 @@ with tab_res:
                        json.dumps(res.to_dict(), default=lambda o: o.item() if hasattr(o, "item") else None),
                        file_name="results.json")
 
+with tab_shot:
+    sh = res.shot
+    if sh is None or not np.isfinite(sh.launch_velocity):
+        st.info("Shot simulation is off (sidebar → Shot) or did not finish; see warnings.")
+    else:
+        st.caption(f"Release from full draw, Newmark-β (average acceleration). Arrow leaves the "
+                   f"string at {sh.t_exit*1e3:.2f} ms; {sh.n_steps} time steps. "
+                   f"Limb first mode {m['limb_frequency_hz']:.1f} Hz.")
+        left, right = st.columns([1, 1.4])
+        with left:
+            mode = st.radio("Playback", ["Scrub", "Animated GIF"], horizontal=True)
+            if mode == "Scrub":
+                kf = st.slider("Frame", 0, len(sh.snapshots) - 1, 0)
+                fig, ax = plt.subplots(figsize=(4.5, 7))
+                plot_shot_frame(res, kf, ax)
+                st.pyplot(fig, clear_figure=True)
+            else:
+                with st.spinner("Rendering animation…"):
+                    st.image(shot_gif(model_json))
+        with right:
+            every = max(1, len(sh.t) // 600)
+            ts = pd.DataFrame({"t [ms]": sh.t[::every] * 1e3,
+                               "arrow velocity [m/s]": sh.arrow_vel[::every],
+                               "string force [N]": sh.string_force[::every],
+                               "grip force [N]": sh.grip_force[::every]})
+            st.markdown("**Arrow velocity**")
+            st.line_chart(ts, x="t [ms]", y="arrow velocity [m/s]", height=200)
+            st.markdown("**String force and grip force** (grip: + pushes toward the target)")
+            st.line_chart(ts, x="t [ms]", y=["string force [N]", "grip force [N]"], height=240)
+            fig, ax = plt.subplots(figsize=(7, 3.4))
+            plot_shot_energy(res, ax)
+            st.pyplot(fig, clear_figure=True)
+
 with tab_sweep:
     st.caption("Vary one model parameter (dotted path), optionally normalising every design "
                "to the same draw weight by scaling limb width, then rank.")
@@ -158,8 +221,10 @@ with tab_sweep:
         n = int(e.number_input("n", 2, 41, 6))
         vals = list(np.linspace(lo, hi, n).round(6))
     norm = st.number_input("Normalise draw weight to [lbf] (0 = off)", 0.0, 200.0, 0.0, 1.0)
-    by = st.selectbox("Rank by", ["-static_quality_q", "-stored_energy_J", "-se_per_pdf_in",
-                                  "max_stress_utilisation", "-hump_ratio", "stacking_rate_lbf_per_in"])
+    by = st.selectbox("Rank by", ["-arrow_velocity_m_s", "-efficiency", "-static_quality_q",
+                                  "-stored_energy_J", "-se_per_pdf_in", "max_stress_utilisation",
+                                  "max_stress_utilisation_dynamic", "peak_recoil_N",
+                                  "-hump_ratio", "stacking_rate_lbf_per_in"])
     if st.button("Run sweep", type="primary") and vals:
         with st.spinner(f"Running {len(vals)} designs…"):
             rows = run_sweep(model_json, path, tuple(vals), norm or None)
@@ -171,8 +236,11 @@ with tab_sweep:
         num = table[table.status == "ok"]
         if len(num) and not isinstance(vals[0], str):
             st.line_chart(num.sort_values(path), x=path,
-                          y=[c_ for c_ in ["static_quality_q", "max_stress_utilisation", "hump_ratio"]
-                             if c_ in num], height=260)
+                          y=[c_ for c_ in ["static_quality_q", "efficiency", "max_stress_utilisation",
+                                           "hump_ratio"]
+                             if c_ in num and num[c_].notna().all()], height=260)
+            if "arrow_velocity_m_s" in num and num["arrow_velocity_m_s"].notna().all():
+                st.line_chart(num.sort_values(path), x=path, y="arrow_velocity_m_s", height=220)
 
 with tab_mat:
     lib = bowsim.materials.library_as_dict()

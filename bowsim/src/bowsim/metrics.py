@@ -53,6 +53,7 @@ class StaticResults:
     stress_full: np.ndarray | None = None     # (nodes, fibres) at full draw
     stress_max: np.ndarray | None = None      # max ratio over the draw (nodes, fibres)
     stress_brace: np.ndarray | None = None
+    shot: object | None = None                # dynamics.ShotResult (None if not run)
 
     # convenient curve arrays -------------------------------------------------
     @property
@@ -91,6 +92,8 @@ class StaticResults:
              "warnings": self.warnings}
         if curves:
             d["curves"] = self.curves_dict()
+            if self.shot is not None and np.isfinite(self.shot.launch_velocity):
+                d["shot"] = self.shot.to_dict(every=max(1, len(self.shot.t) // 400))
             asm = self.assembly
             d["limb"] = {
                 "s_mm": (asm.s_nodes * 1e3).tolist(),
@@ -196,8 +199,54 @@ def compute_metrics(res: StaticResults) -> dict:
         "lateral_unstable_s_mm": lat_s,
         "string_contact_at_brace": len(res.braced.contact_nodes) > 0,
         "negative_slope": neg_slope,
-        # dynamic metrics arrive with the Newmark solver (phase 2)
-        "arrow_velocity_m_s": None, "efficiency": None, "virtual_mass_g": None,
     }
+    metrics.update(dynamic_metrics(res, A))
     res.metrics = metrics
     return metrics
+
+
+DYNAMIC_KEYS = ("arrow_velocity_m_s", "arrow_velocity_fps", "arrow_energy_J", "efficiency",
+                "virtual_mass_g", "exit_time_ms", "peak_string_force_N",
+                "peak_string_force_post_exit_N", "string_force_ratio", "peak_grip_force_N",
+                "peak_recoil_N", "limb_frequency_hz", "max_stress_utilisation_dynamic",
+                "dynamic_energy_error")
+
+
+def dynamic_metrics(res: StaticResults, A: float) -> dict:
+    """Shot metrics.  efficiency = arrow kinetic energy / stored energy
+    (= 1/2 m_a c_l^2 / A);  Klopsteg virtual mass K from A = 1/2 (m_a + K) c_l^2."""
+    out = {k: None for k in DYNAMIC_KEYS}
+    sh = res.shot
+    if sh is None or not np.isfinite(sh.launch_velocity):
+        return out
+    asm = res.assembly
+    ma = asm.model.arrow.mass_g * 1e-3
+    c = sh.launch_velocity
+    post = sh.t > sh.t_exit
+    tot = sh.energy_potential + sh.energy_kinetic_bow + sh.energy_kinetic_arrow + \
+        sh.energy_dissipated
+    FD = res.force[-1]
+    P = sh.grip_force
+    out.update({
+        "arrow_velocity_m_s": c, "arrow_velocity_fps": c / 0.3048,
+        "arrow_energy_J": 0.5 * ma * c * c,
+        "efficiency": 0.5 * ma * c * c / A if A > 0 else np.nan,
+        "virtual_mass_g": (2 * A / (c * c) - ma) * 1e3,
+        "exit_time_ms": sh.t_exit * 1e3,
+        "peak_string_force_N": float(sh.string_force.max()),
+        "peak_string_force_post_exit_N": float(sh.string_force[post].max()) if post.any() else np.nan,
+        "string_force_ratio": float(sh.string_force.max() / FD) if FD > 0 else np.nan,
+        # grip force: + pushes toward the target. Recoil = largest pull back toward
+        # the archer (negative), after the hand's static push has been released.
+        "peak_grip_force_N": float(np.abs(P).max()),
+        "peak_recoil_N": float(max(0.0, -P.min())),
+        "limb_frequency_hz": sh.omega0 / (2 * np.pi),
+        "max_stress_utilisation_dynamic": float(sh.stress_max.max()),
+        "dynamic_energy_error": float(np.ptp(tot) / A) if A > 0 else np.nan,
+    })
+    if sh.stress_max.max() > max(1.0, res.stress_max.max() * 1.05):
+        i = np.unravel_index(sh.stress_max.argmax(), sh.stress_max.shape)
+        res.warnings.append(
+            f"Dynamic stress during the shot reaches {sh.stress_max.max()*100:.0f}% of the "
+            f"working limit (s = {asm.s_nodes[i[0]]*1e3:.0f} mm), above the static peak.")
+    return out

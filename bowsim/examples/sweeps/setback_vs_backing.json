@@ -4,11 +4,13 @@
   "parameters": {
     "riser.setback_mm": {"linspace": [0, 25, 6]},
     "limb.layers.0.material": ["e_glass", "s_glass", "carbon_sm"],
-    "limb.layers.2.material": ["e_glass"]
+    "limb.layers.2.material": ["e_glass"],
+    "draw.steps": [40]
   },
   "normalize_draw_weight_lbf": 35,
   "constraints": {"braced_stable": {"equals": true}},
-  "rank_by": ["-static_quality_q"],
+  "rank_by": ["-arrow_velocity_m_s"],
   "outputs": ["draw_weight_lbf", "stored_energy_J", "static_quality_q", "hump_ratio",
+              "arrow_velocity_m_s", "efficiency", "virtual_mass_g", "peak_recoil_N",
               "max_stress_utilisation", "limb_mass_g"]
 }
