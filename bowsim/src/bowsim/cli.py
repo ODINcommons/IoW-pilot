@@ -212,6 +212,28 @@ def cmd_serve(a):
           processes=a.jobs)
 
 
+def cmd_plan(a):
+    from pathlib import Path
+    from .buildplan import BuilderProfile, make_plan
+    prof = BuilderProfile(skill=a.skill, tools=a.tools, budget=a.budget, currency=a.currency,
+                          paper=a.paper, string=a.string, region=a.region)
+    plan = make_plan(a.model, prof)
+    out = Path(a.output or (Path(a.model).stem + "-plan"))
+    if a.zip:
+        out = out.with_suffix(".zip")
+        out.write_bytes(plan.zip())
+        print(f"wrote {out}")
+    else:
+        for p in plan.write(out):
+            print(f"wrote {p}")
+    c = plan.data["costs"]
+    print(f"{plan.data['design']['archetype_name']}: indicative cost {c['symbol']}{c['low']:,}–"
+          f"{c['symbol']}{c['high']:,} (estimates as of {c['as_of']}, not quotes)")
+    for w in plan.data["warnings"]:
+        if w["level"] != "note":
+            print(f"{w['level'].upper()}: {w['text']}")
+
+
 def cmd_wiki(a):
     from pathlib import Path
     from . import wikigen
@@ -263,6 +285,18 @@ def main(argv=None):
     w.add_argument("-j", "--jobs", type=int, default=None,
                    help="processes for optimisation/sweep jobs (default: all cores)")
     w.set_defaults(fn=cmd_serve)
+    pl = sub.add_parser("plan", help="build plan: plan.html, full-size templates.pdf, cut list")
+    pl.add_argument("model")
+    pl.add_argument("-o", "--output", help="output folder (default: <model>-plan)")
+    pl.add_argument("--skill", default="beginner", choices=["beginner", "some", "experienced"])
+    pl.add_argument("--tools", default="basic_power", choices=["hand", "basic_power", "workshop"])
+    pl.add_argument("--budget", type=float, default=None, help="in --currency")
+    pl.add_argument("--currency", default="GBP", choices=["GBP", "USD", "EUR"])
+    pl.add_argument("--paper", default="A4", choices=["A4", "Letter"])
+    pl.add_argument("--string", default="buy", choices=["buy", "make"])
+    pl.add_argument("--region", default="UK", help='"UK" or "" for general notes')
+    pl.add_argument("--zip", action="store_true", help="write one ZIP instead of a folder")
+    pl.set_defaults(fn=cmd_plan)
     wk = sub.add_parser("wiki", help="regenerate the wiki's generated pages (and figures)")
     wk.add_argument("--figures", action="store_true",
                     help="also redraw the figures from simulations (about 30 s)")

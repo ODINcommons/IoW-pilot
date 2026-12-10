@@ -36,6 +36,7 @@ Your browser opens at `http://127.0.0.1:8765`. To stop it, press Ctrl+C in the t
   ![Comparing pinned designs](img/workspace_compare.png)
 
 * **Optimise.** Choose what may change, what to aim for and what to avoid, then press **Run**. The chart fills with designs as they are tried; the best are listed underneath. Click one to load it, or pin it.
+* **Build plan.** Say how experienced you are, what tools you have, your budget and paper size, and get a printable plan for the current design, with full-size templates to download. See [building a bow](building-a-bow.md).
 * **Model JSON.** The full design as text. Anything the editor does not show can be changed here. The format is described in the project README and by `bowsim schema`.
 * **Learn.** This wiki.
 

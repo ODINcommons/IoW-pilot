@@ -40,6 +40,7 @@ The build plan's tillering table gives the target force at each stage of the dra
 * your **tools** (hand tools only, basic power tools, a full workshop);
 * your **budget** and **currency**;
 * your **paper size** for printed templates (A4 or Letter);
+* whether you will **buy or make the string**;
 * your **region**, for sourcing notes.
 
 It produces:
@@ -54,6 +55,10 @@ It produces:
 * **Prices are indicative.** Costs come from a small table of typical prices (as dated in the plan) and will be wrong for your area and time. Check them before you buy.
 * **Suppliers are categories, not shops.** The plan tells you what kind of supplier stocks each item (a timber merchant, an archery supplier, a composites supplier). It does not name or endorse businesses. A community-maintained supplier list is a welcome contribution.
 * **It is not a guarantee.** A plan is only as good as the design and the material. If bowsim flags the design as overstressed, the plan says so in large letters at the top. Do not build a design the model says will break.
+
+### Start from a design that passes
+
+As of 2026-12-10, every example design that ships with bowsim is flagged in some way: the yew longbow, horn bow and carbon recurve have a layer over its working limit, and the glass recurve's maple core is over its unconfined limit (the conservative check explained in [materials](materials.md)). They are there to show the simulator, not to be built as they are. Before you build, run the optimiser with the stress constraint on, check the result, and make the plan from that.
 
 ### Who owns a plan?
 

@@ -6,14 +6,15 @@ straight, working-recurve and static-recurve (siyah) bows, multi-layer laminates
 and natural or modern materials. Everything is scriptable for parameter sweeps
 and design ranking.
 
-> **Status: all four phases done.** It contains the geometry engine, the laminate
+> **Status: all five phases done.** It contains the geometry engine, the laminate
 > and material system, the nonlinear static FEM solver (bracing + force-draw),
 > the dynamic Newmark-β shot simulation (arrow speed, efficiency, virtual mass,
 > dynamic string force, hand shock, dynamic stresses, animated playback),
 > stress and viability checks, the JSON/Python API, sweeps with ranking and
 > Pareto fronts, a constrained design optimiser, a full-bow model for tillered
 > or asymmetric bows and off-centre nocking points, the CLI, a JSON web API with a
-> browser workspace (`bowsim serve`) and a Streamlit workspace. See the [roadmap](#roadmap).
+> browser workspace (`bowsim serve`), a Streamlit workspace, a plain-English wiki and
+> a build-plan generator with full-size templates (`bowsim plan`). See the [roadmap](#roadmap).
 
 > **New to bows or to engineering?** Start with the **[bowsim wiki](src/bowsim/wiki/Home.md)**:
 > how a bow works, bow types, materials, design trade-offs, the shot, optimisation,
@@ -80,11 +81,13 @@ bowsim/
 │   ├── explain.py            # plain-English explanation of every result (tooltips, results reference)
 │   ├── wikigen.py            # generated wiki pages and figures (`bowsim wiki`)
 │   ├── mdlite.py             # small, safe Markdown renderer for the Learn tab
+│   ├── buildplan.py          # build plans: plan.html, 1:1 tiled templates.pdf, cut list, costs (`bowsim plan`)
+│   ├── buildknowledge.py     # editable workshop knowledge: equipment, processes, indicative costs, sourcing
 │   ├── api.py                # simulate(), variant(), dotted-path helpers
-│   └── cli.py                # bowsim run | sweep | optimize | serve | wiki | schema | materials | golden
+│   └── cli.py                # bowsim run | sweep | optimize | plan | serve | wiki | schema | materials | golden
 ├── app/streamlit_app.py      # Streamlit workspace (the original UI)
 ├── examples/                 # 5 bows + sweep and optimiser specs
-├── tests/                    # 96 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow, web API, wiki
+├── tests/                    # 109 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow, web API, wiki, build plans
 └── docs/example-output/      # report PNGs for the examples
 ```
 
@@ -106,6 +109,7 @@ bowsim golden --riser-length 560                      # golden-ratio riser layou
 bowsim optimize examples/optimize/recurve_speed.json -j 4 --save best.json --plot opt.png
 bowsim schema > bow.schema.json                       # JSON Schema of the model
 bowsim wiki --figures                                 # regenerate the wiki's generated pages and figures
+bowsim plan best.json --skill beginner --tools hand --budget 250   # build plan + full-size templates
 streamlit run app/streamlit_app.py                    # Streamlit workspace
 pytest                                                # test suite (about 1.5 min)
 ```
@@ -479,6 +483,9 @@ Windows, macOS and Linux with nothing but the Python packages.
   loaded into the editor or pinned for comparison, and a run can be stopped early
   (the designs already evaluated are kept).
 * **Model JSON.** The full model with defaults, editable, with schema validation.
+* **Build plan.** A build plan for the current design, tailored to your experience,
+  tools, budget, currency and paper size: preview it in the page or download the
+  pack (plan, full-size templates, cut list). See section 9.
 * **Learn.** The [wiki](src/bowsim/wiki/Home.md), rendered in the app. Every result
   tile and comparison row has a **?** linking to its plain-English entry, and a
   hover tooltip with the one-line version.
@@ -501,6 +508,7 @@ designs keep their colour when others are removed. There is a dark theme.
 | `GET /api/jobs/{id}?since=n` | status, progress, the designs evaluated after `n`, the result |
 | `POST /api/jobs/{id}/cancel` | stop early, keeping the finished designs |
 | `GET /api/jobs/{id}/model/{eval}` | the model of any evaluated design, ready to simulate or save |
+| `POST /api/plan` `{"model", "profile", "format": "json" \| "zip"}` | a build plan (data and HTML) or the whole pack as a ZIP |
 | `GET /api/wiki`, `GET /api/wiki/{page}` | the wiki's pages in reading order; one page as HTML (figures under `/wiki/img/`) |
 
 ```python
@@ -514,7 +522,53 @@ From Python, `bowsim.sweep` and `bowsim.optimize` also take a callable
 `progress`, called after each design; raising `bowsim.sweep.Cancelled` from it
 stops the run and keeps the results so far.
 
-## 9. Material data
+## 9. Build plans
+
+`bowsim plan design.json` (or the workspace's **Build plan** tab, or `POST /api/plan`)
+turns a design into a build pack for a particular builder:
+
+| Option | Values |
+|---|---|
+| `--skill` | `beginner`, `some`, `experienced` |
+| `--tools` | `hand`, `basic_power`, `workshop` |
+| `--budget`, `--currency` | a number; `GBP`, `USD`, `EUR` (indicative conversion) |
+| `--paper` | `A4`, `Letter` |
+| `--string` | `buy`, `make` |
+| `--region` | `UK`, or `""` for general notes |
+
+The pack (a folder, or one ZIP with `--zip`):
+
+* **`plan.html`**: a self-contained, printable plan. Warnings first (a design over
+  its stress limits gets a "do not build" notice; the confined-core caveat of
+  section 10 gets a caution), then the specification, materials and cut list,
+  equipment with the option for the builder's tools and the alternatives, the
+  process step by step with alternatives and quality checks tied to the
+  simulation (station thicknesses, brace height, tiller, the force at each
+  tillering stage, predicted arrow speed), tillering and station tables,
+  indicative costs against the budget, sourcing guidance, safety, and the
+  licence and attribution.
+* **`templates.pdf`**: full-size (1:1) templates tiled over the chosen paper with
+  overlap, alignment crosses on a shared 50 mm grid and a 100 mm scale-check bar
+  on every sheet: the side profile (the form line for laminated bows), the plan
+  view with widths at every station, and the riser, plus the station and
+  tillering tables.
+* **`cutlist.csv`**, **`plan.json`** (every number in the plan) and **`design.json`**.
+
+The bow's construction family is inferred from its layers: horn or sinew is a
+composite bow, glass or carbon a fibreglass/carbon laminate, one wood (or yew
+sapwood on heartwood) a self bow, several woods a laminated wood bow.
+
+**What a plan is not.** The workshop knowledge in `buildknowledge.py` (equipment,
+processes, costs, sourcing) is a first draft, as of 2026-12-10, written from general
+bow-making knowledge. Costs are rough budgeting ranges, not quotes, and have not been
+checked against suppliers. Sourcing names kinds of supplier, never businesses. All
+of it is plain data, so corrections from practising bowyers can go straight in.
+
+**Licence.** Plans embed project text and are released, like the rest of the
+repository, under CC BY-SA 4.0: anyone may share, adapt or sell them with attribution
+and under the same licence. Each plan carries the notice and the design's ID.
+
+## 10. Material data
 
 The presets in `materials.py` are **indicative** (natural materials vary by ±30%).
 Calibrate them against your own stock and override them per model in
@@ -531,6 +585,8 @@ that flag as conservative for confined cores, not as a predicted failure.
    * Optimiser: differential evolution and Nelder–Mead with constraints, a multi-objective Pareto search, Pareto ranking in sweeps, CLI and UI.
    * Full-bow model: tillered or asymmetric limbs, off-centre grip and nocking point, in statics and the shot; tiller, nock-line rotation, transverse nock speed and hand torque.
 4. **Phase 4: front end (done).** FastAPI service with background optimisation and sweep jobs, and a browser workspace (plain JavaScript and Plotly, no build step) with live editing, animated shot playback, side-by-side comparison of up to four designs and the optimiser.
+
+5. **Learning and building (done).** A plain-English [wiki](src/bowsim/wiki/Home.md) in the repository and in the workspace's Learn tab, with a "?" on every result; build plans with full-size tiled templates, cut list, process, tillering targets and indicative costs (`bowsim plan`, the Build plan tab, `/api/plan`).
 
 Possible next steps: a riser mass and compliant hand model for felt hand shock; a
 multi-node string for string-wave effects; three-dimensional limb twist (lateral

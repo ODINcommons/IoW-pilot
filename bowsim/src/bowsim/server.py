@@ -14,6 +14,7 @@ model files):
 ``GET  /api/jobs/{id}?since=n``          status, progress, rows evaluated after ``n``, result
 ``POST /api/jobs/{id}/cancel``           stop early (the designs finished so far are kept)
 ``GET  /api/jobs/{id}/model/{eval}``     model of one evaluated design, ready to load
+``POST /api/plan``                       ``{"model", "profile", "format": "json" | "zip"}`` -> build plan
 ``GET  /api/wiki``                       the wiki's pages, in reading order
 ``GET  /api/wiki/{page}``                one wiki page as HTML (figures under ``/wiki/img/``)
 =======================================  =====================================================
@@ -71,6 +72,12 @@ class SimulateRequest(_PydModel):
 
 class ValidateRequest(_PydModel):
     model: Dict[str, Any]
+
+
+class PlanRequest(_PydModel):
+    model: Dict[str, Any]
+    profile: Dict[str, Any] = {}
+    format: str = "json"
 
 
 class JobRequest(_PydModel):
@@ -228,6 +235,7 @@ def create_app(examples_dir: str | os.PathLike | None = None,
     cache = _Cache()
     jobs: Dict[str, Job] = {}
     sim_lock = threading.Semaphore(max(1, (os.cpu_count() or 2) - 1))
+    plot_lock = threading.Lock()      # matplotlib (plan figures and PDF) is not thread-safe
 
     def examples() -> List[str]:
         return sorted(p.stem for p in ex_dir.glob("*.json")) if ex_dir.is_dir() else []
@@ -333,6 +341,28 @@ def create_app(examples_dir: str | os.PathLike | None = None,
         if row is None:
             raise HTTPException(404, f"no design {eval_id} in job {job_id}")
         return row_model(j.base, row).model_dump(mode="json")
+
+    # -- build plans
+    @app.post("/api/plan")
+    def plan(req: PlanRequest):
+        from .buildplan import BuilderProfile, make_plan
+        model = _model_or_422(req.model)
+        try:
+            prof = BuilderProfile(**req.profile)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(422, f"profile: {exc}")
+        with plot_lock, sim_lock:
+            try:
+                p = make_plan(model, prof)
+            except (SolverError, ValueError, np.linalg.LinAlgError) as exc:
+                raise HTTPException(422, f"could not simulate the design: {exc}")
+        if req.format == "zip":
+            from fastapi.responses import Response
+            name = p.data["design"]["name"]
+            fn = "".join(c if c.isalnum() else "-" for c in name).strip("-")[:60] or "bow"
+            return Response(p.zip(), media_type="application/zip",
+                            headers={"Content-Disposition": f'attachment; filename="{fn}-plan.zip"'})
+        return {"data": p.data, "html": p.html}
 
     # -- the wiki
     @app.get("/api/wiki")

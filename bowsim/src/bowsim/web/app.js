@@ -158,7 +158,7 @@ async function run() {
     if (id !== S.reqId) return;
     S.res = res;
     setStatus(`${res.name} · ${fmt(res.elapsed_s, 1)} s`);
-    ["results", "shot", "json"].forEach((t) => S.dirty.add(t));
+    ["results", "shot", "json", "plan"].forEach((t) => S.dirty.add(t));
     if (!S.opt.vars) S.dirty.add("optimise");
     renderTab(S.tab);
   } catch (err) {
@@ -187,7 +187,7 @@ function renderTab(name, shown = false) {
   if (S.dirty.has(name)) {
     S.dirty.delete(name);
     ({ results: renderResults, shot: renderShot, compare: renderCompare,
-       optimise: renderOptimise, json: renderJson })[name]();
+       optimise: renderOptimise, json: renderJson, plan: renderPlan })[name]();
   } else if (name === "learn") {
     renderLearn();
   } else if (shown) {
@@ -686,6 +686,60 @@ function renderJson() {
 }
 
 // ------------------------------------------------------------------ wiring
+// ------------------------------------------------------------------ build plan
+function planProfile() {
+  const f = new FormData($("#plan-form")), p = Object.fromEntries(f.entries());
+  p.budget = p.budget === "" ? null : Number(p.budget);
+  localStorage.setItem("bowsim.planProfile", JSON.stringify(p));
+  return p;
+}
+function restorePlanProfile() {
+  try {
+    const p = JSON.parse(localStorage.getItem("bowsim.planProfile") || "{}");
+    for (const [k, v] of Object.entries(p)) { const el = $("#plan-form").elements[k]; if (el && v != null) el.value = v; }
+  } catch { /* ignore a bad saved profile */ }
+}
+const currentModel = () => S.model || derive();
+
+function renderPlan() {
+  const stale = S.plan && S.plan.key !== JSON.stringify(currentModel());
+  $("#plan-status").textContent = !S.plan ? "" :
+    stale ? "The design has changed since this plan was made: make it again." : `Plan for ${S.plan.name}.`;
+}
+
+async function makePlan() {
+  const model = currentModel(), btn = $("#plan-make");
+  btn.disabled = true; $("#plan-status").textContent = "Making the plan…";
+  try {
+    const r = await api("/api/plan", { model, profile: planProfile() });
+    S.plan = { key: JSON.stringify(model), name: r.data.design.name };
+    const fr = $("#plan-frame");
+    fr.hidden = false;
+    fr.onload = () => { try { fr.style.height = fr.contentDocument.documentElement.scrollHeight + 20 + "px"; } catch { /* */ } };
+    fr.srcdoc = r.html;
+    renderPlan();
+  } catch (err) {
+    $("#plan-status").textContent = `Could not make the plan: ${err.message}`;
+  } finally { btn.disabled = false; }
+}
+
+async function downloadPlan() {
+  const model = currentModel(), btn = $("#plan-zip");
+  btn.disabled = true; $("#plan-status").textContent = "Building the pack…";
+  try {
+    const r = await fetch("/api/plan", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model, profile: planProfile(), format: "zip" }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await r.blob());
+    a.download = `${(model.name || "bow").replace(/[^\w.-]+/g, "-")}-plan.zip`;
+    a.click(); URL.revokeObjectURL(a.href);
+    $("#plan-status").textContent = "Downloaded: plan.html, templates.pdf, cutlist.csv, plan.json, design.json.";
+  } catch (err) {
+    $("#plan-status").textContent = `Could not build the pack: ${err.message}`;
+  } finally { btn.disabled = false; }
+}
+
 // ------------------------------------------------------------------ learn (the wiki)
 // Routes: #learn/<page> and #learn/<page>/<anchor>. Links between wiki pages are
 // rewritten to these by the server, so they work inside the app and on GitHub.
@@ -746,6 +800,10 @@ function bind() {
     showTab(name);
   }));
   window.addEventListener("hashchange", route);
+  $("#plan-make").addEventListener("click", makePlan);
+  $("#plan-form").addEventListener("submit", (e) => { e.preventDefault(); makePlan(); });
+  $("#plan-zip").addEventListener("click", downloadPlan);
+  restorePlanProfile();
   $("#example").addEventListener("change", async (e) => {
     try { setBase(await api(`/api/examples/${e.target.value}`)); } catch (err) { setStatus(err.message, "error"); }
   });

@@ -31,6 +31,7 @@
       <button role="tab" data-tab="shot">Shot</button>
       <button role="tab" data-tab="compare">Compare <span id="pin-count" class="badge" hidden></span></button>
       <button role="tab" data-tab="optimise">Optimise</button>
+      <button role="tab" data-tab="plan">Build plan</button>
       <button role="tab" data-tab="json">Model JSON</button>
       <button role="tab" data-tab="learn">Learn</button>
     </nav>
@@ -171,6 +172,36 @@
         <textarea id="json" spellcheck="false"></textarea>
         <div class="btn-row"><button id="json-apply" class="btn btn-primary">Apply</button><span id="json-err" class="err"></span></div>
       </div>
+    </section>
+
+    <!-- Build plan -->
+    <section id="tab-plan" class="tab" role="tabpanel" hidden>
+      <div class="card">
+        <h3>Build plan for the current design</h3>
+        <p class="caption">A printable plan tailored to you: materials and cut list, equipment for your tools, the
+          process with alternatives and checks, tillering targets, indicative costs, sourcing and safety, plus
+          full-size templates (PDF). Plans are CC BY-SA 4.0: share, adapt and build freely, with attribution.
+          <a href="#learn/building-a-bow">About build plans</a></p>
+        <form id="plan-form" class="plan-form">
+          <label>Experience <select name="skill">
+            <option value="beginner">First bow</option><option value="some">Some experience</option>
+            <option value="experienced">Experienced bowyer</option></select></label>
+          <label>Tools <select name="tools">
+            <option value="hand">Hand tools only</option><option value="basic_power" selected>Basic power tools</option>
+            <option value="workshop">Full workshop</option></select></label>
+          <label>Budget <input name="budget" type="number" min="0" step="10" placeholder="none"></label>
+          <label>Currency <select name="currency"><option>GBP</option><option>USD</option><option>EUR</option></select></label>
+          <label>Paper <select name="paper"><option>A4</option><option>Letter</option></select></label>
+          <label>String <select name="string"><option value="buy">Buy one</option><option value="make">Make it</option></select></label>
+          <label>Region <select name="region"><option value="UK">UK</option><option value="">Elsewhere</option></select></label>
+        </form>
+        <div class="btn-row">
+          <button id="plan-make" class="btn btn-primary">Make the plan</button>
+          <button id="plan-zip" class="btn">Download plan and templates (ZIP)</button>
+          <span id="plan-status" class="muted"></span>
+        </div>
+      </div>
+      <iframe id="plan-frame" class="plan-frame" title="Build plan preview" sandbox="allow-same-origin" hidden></iframe>
     </section>
 
     <!-- Learn: the wiki -->
