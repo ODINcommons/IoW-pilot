@@ -21,8 +21,12 @@ JSON (``bowsim sweep spec.json``):
       "normalize_draw_weight_lbf": 35,
       "constraints": {"max_stress_utilisation": {"max": 1.0}},
       "rank_by": ["-static_quality_q"],
-      "outputs": ["draw_weight_lbf", "stored_energy_J", "static_quality_q"]
+      "outputs": ["draw_weight_lbf", "stored_energy_J", "static_quality_q",
+                  "arrow_velocity_m_s", "efficiency"]
     }
+
+Set ``"dynamics.enabled": false`` in the base model (or as a parameter) to
+skip the shot simulation for fast static-only sweeps.
 
 Parameter paths use dots, list indices are numbers (``limb.layers.0.material``).
 ``rank_by`` keys prefixed with ``-`` are maximised, others minimised.
@@ -49,6 +53,8 @@ DEFAULT_OUTPUTS = [
     "draw_weight_lbf", "stored_energy_J", "se_per_pdf_in", "static_quality_q",
     "hump_ratio", "stacking_rate_lbf_per_in", "max_stress_utilisation",
     "string_tension_max_static_N", "limb_mass_g", "braced_stable", "lateral_stability_ok",
+    "arrow_velocity_m_s", "efficiency", "virtual_mass_g", "peak_string_force_N",
+    "peak_recoil_N", "max_stress_utilisation_dynamic",
 ]
 
 
@@ -98,7 +104,10 @@ def _run_one(args):
         d = copy.deepcopy(base)
         for k, v in changes.items():
             set_path(d, k, v)
-        res = simulate(BowModel.model_validate(d))
+        model = BowModel.model_validate(d)
+        dyn = model.dynamics.enabled
+        # with normalisation, only the final (width-corrected) design is shot
+        res = simulate(model, dynamics=dyn and not normalize)
         if normalize:
             # draw force scales ~linearly with limb width (stresses do not):
             # two secant-free corrections land within ~0.1 % of the target
@@ -107,7 +116,9 @@ def _run_one(args):
                 if abs(k - 1) < 1e-3:
                     break
                 _scale_width(d, k)
-                res = simulate(BowModel.model_validate(d))
+                res = simulate(BowModel.model_validate(d), dynamics=False)
+            if dyn:
+                res = simulate(BowModel.model_validate(d), dynamics=True)
             row["width_scale"] = (d["limb"]["width"]["mm"][0] / base["limb"]["width"]["mm"][0]
                                   if isinstance(d["limb"]["width"], dict)
                                   else d["limb"]["width"] / base["limb"]["width"])

@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import copy
 import os
+
+import numpy as np
 from typing import Any, Dict, Union
 
 from .build import build
 from .metrics import StaticResults, compute_metrics
 from .model import BowModel
-from .statics import StaticSolver
+from .statics import StaticSolver, SolverError
+from .dynamics import simulate_shot
 
 
 def as_model(obj: Union[BowModel, dict, str]) -> BowModel:
@@ -28,8 +31,13 @@ def as_model(obj: Union[BowModel, dict, str]) -> BowModel:
     raise TypeError(type(obj))
 
 
-def simulate(model: Union[BowModel, dict, str], draw_steps: int | None = None) -> StaticResults:
-    """Build, brace and draw a bow; returns :class:`StaticResults` with metrics."""
+def simulate(model: Union[BowModel, dict, str], draw_steps: int | None = None,
+             dynamics: bool | None = None) -> StaticResults:
+    """Build, brace, draw and (unless disabled) shoot a bow.
+
+    Returns :class:`StaticResults` with metrics; ``res.shot`` holds the
+    :class:`~bowsim.dynamics.ShotResult` time series when the shot was run.
+    ``dynamics`` overrides ``model.dynamics.enabled``."""
     model = as_model(model)
     asm = build(model)
     solver = StaticSolver(asm)
@@ -37,6 +45,13 @@ def simulate(model: Union[BowModel, dict, str], draw_steps: int | None = None) -
     braced = solver.brace()
     states = solver.draw(braced, draw_steps)
     res = StaticResults(asm, unbraced, braced, states, warnings=list(solver.warnings))
+    run_dyn = model.dynamics.enabled if dynamics is None else dynamics
+    if run_dyn:
+        try:
+            res.shot = simulate_shot(asm, solver, braced, states[-1])
+            res.warnings.extend(res.shot.warnings)
+        except (SolverError, np.linalg.LinAlgError) as exc:
+            res.warnings.append(f"Shot simulation failed: {exc}")
     compute_metrics(res)
     return res
 

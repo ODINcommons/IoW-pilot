@@ -141,6 +141,10 @@ class StringSpec(_Base):
     strand_EA_N: Optional[float] = None
     strand_density_kg_per_m: Optional[float] = None
     damping_ratio: Optional[float] = None
+    serving_mass_g: float = Field(0.0, ge=0, description="Centre serving + nocking point, "
+                                  "lumped at the string centre (dynamics only).")
+    tip_mass_g: float = Field(0.0, ge=0, description="Per tip: end servings, loops, "
+                              "silencers, lumped at each nock (dynamics only).")
 
 
 class DrawSpec(_Base):
@@ -165,6 +169,21 @@ class SettingsSpec(_Base):
     brace_steps: int = Field(20, ge=2)
 
 
+class DynamicsSpec(_Base):
+    enabled: bool = Field(True, description="Run the Newmark-beta shot simulation.")
+    limb_damping_ratio: float = Field(0.02, ge=0, le=0.5,
+                                      description="zeta_0 of the unbraced limb's first mode "
+                                                  "(Rayleigh D = alpha K, alpha = 2 zeta_0/omega_0).")
+    time_span_factor: float = Field(1.5, ge=1.0,
+                                    description="Simulate up to this multiple of the arrow exit time.")
+    steps_per_period: int = Field(400, ge=20,
+                                  description="Max time step = T_1 / this (T_1: drawn bow + arrow).")
+    tolerance: float = Field(1e-6, gt=0,
+                             description="Local Newmark error tolerance, relative to the power stroke.")
+    max_time_s: float = Field(0.1, gt=0)
+    snapshots: int = Field(60, ge=2, description="Shape snapshots stored for playback.")
+
+
 class BowModel(_Base):
     name: str = "bow"
     comment: str = ""
@@ -176,6 +195,7 @@ class BowModel(_Base):
     materials: Dict[str, MaterialSpec] = Field(default_factory=dict,
                                                description="Custom/overridden materials by key.")
     settings: SettingsSpec = SettingsSpec()
+    dynamics: DynamicsSpec = DynamicsSpec()
 
     @classmethod
     def load(cls, path) -> "BowModel":
