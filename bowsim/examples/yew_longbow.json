@@ -1,0 +1,74 @@
+{
+  "name": "Yew longbow 72in",
+  "comment": "D-ish English-style self longbow approximated as a sapwood/heartwood laminate; straight limbs.",
+  "riser": {
+    "length_mm": 100,
+    "setback_mm": 0,
+    "limb_angle_deg": 0,
+    "fadeout_mm": 60,
+    "fadeout_stiffness_factor": 3
+  },
+  "limb": {
+    "profile": [
+      {
+        "type": "line",
+        "length_mm": 864
+      }
+    ],
+    "width": {
+      "pos": [
+        0,
+        0.5,
+        1
+      ],
+      "mm": [
+        30,
+        25,
+        12
+      ]
+    },
+    "layers": [
+      {
+        "material": "yew_sap",
+        "thickness": {
+          "pos": [
+            0,
+            1
+          ],
+          "mm": [
+            6,
+            4
+          ]
+        }
+      },
+      {
+        "material": "yew_heart",
+        "thickness": {
+          "pos": [
+            0,
+            0.5,
+            1
+          ],
+          "mm": [
+            14.5,
+            11.5,
+            8
+          ]
+        }
+      }
+    ],
+    "elements": 40
+  },
+  "string": {
+    "material": "dacron",
+    "strands": 14
+  },
+  "draw": {
+    "brace_height_mm": 165,
+    "draw_length_mm": 711,
+    "steps": 60
+  },
+  "arrow": {
+    "mass_g": 35
+  }
+}

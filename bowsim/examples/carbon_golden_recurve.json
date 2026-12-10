@@ -1,0 +1,82 @@
+{
+  "name": "Carbon/maple golden-ratio recurve",
+  "comment": "Modern recurve: golden-ratio riser layout, Fibonacci-spiral recurve, thin UD carbon back/belly over a tapered maple core.",
+  "riser": {
+    "length_mm": 560,
+    "setback_mm": 10,
+    "limb_angle_deg": -12,
+    "golden_layout": true,
+    "fadeout_stiffness_factor": 4
+  },
+  "limb": {
+    "profile": [
+      {
+        "type": "line",
+        "length_mm": 250
+      },
+      {
+        "type": "spiral",
+        "length_mm": 190,
+        "turn_deg": 80
+      },
+      {
+        "type": "line",
+        "length_mm": 40
+      }
+    ],
+    "width": {
+      "pos": [
+        0,
+        0.6,
+        0.9,
+        1
+      ],
+      "mm": [
+        44,
+        32,
+        18,
+        14
+      ]
+    },
+    "layers": [
+      {
+        "material": "carbon_sm",
+        "thickness": 0.35
+      },
+      {
+        "material": "hard_maple",
+        "thickness": {
+          "pos": [
+            0,
+            0.5,
+            0.8,
+            1
+          ],
+          "mm": [
+            3.0,
+            2.2,
+            3.8,
+            4.6
+          ]
+        }
+      },
+      {
+        "material": "carbon_sm",
+        "thickness": 0.35
+      }
+    ],
+    "elements": 48
+  },
+  "string": {
+    "material": "fastflight",
+    "strands": 16
+  },
+  "draw": {
+    "brace_height_mm": 210,
+    "draw_length_mm": 711,
+    "steps": 60
+  },
+  "arrow": {
+    "mass_g": 25
+  }
+}

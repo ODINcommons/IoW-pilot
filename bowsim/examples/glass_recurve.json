@@ -1,0 +1,82 @@
+{
+  "name": "Glass/maple working recurve 62in",
+  "comment": "Modern laminated working recurve: E-glass back and belly over a tapered hard-maple core.",
+  "riser": {
+    "length_mm": 533,
+    "setback_mm": 10,
+    "limb_angle_deg": -12,
+    "fadeout_mm": 40,
+    "fadeout_stiffness_factor": 4
+  },
+  "limb": {
+    "profile": [
+      {
+        "type": "line",
+        "length_mm": 260
+      },
+      {
+        "type": "arc",
+        "length_mm": 160,
+        "turn_deg": 75
+      },
+      {
+        "type": "line",
+        "length_mm": 60
+      }
+    ],
+    "width": {
+      "pos": [
+        0,
+        0.6,
+        0.9,
+        1
+      ],
+      "mm": [
+        44,
+        32,
+        18,
+        14
+      ]
+    },
+    "layers": [
+      {
+        "material": "e_glass",
+        "thickness": 0.8
+      },
+      {
+        "material": "hard_maple",
+        "thickness": {
+          "pos": [
+            0,
+            0.5,
+            0.8,
+            1
+          ],
+          "mm": [
+            3.4,
+            2.3,
+            3.6,
+            4.5
+          ]
+        }
+      },
+      {
+        "material": "e_glass",
+        "thickness": 0.8
+      }
+    ],
+    "elements": 48
+  },
+  "string": {
+    "material": "fastflight",
+    "strands": 16
+  },
+  "draw": {
+    "brace_height_mm": 210,
+    "draw_length_mm": 711,
+    "steps": 80
+  },
+  "arrow": {
+    "mass_g": 26
+  }
+}

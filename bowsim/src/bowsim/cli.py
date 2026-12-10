@@ -1,0 +1,171 @@
+"""Command-line interface:  ``bowsim <command> ...``  (or ``python -m bowsim``).
+
+    bowsim run examples/glass_recurve.json -o out/        # metrics + report PNG + JSON
+    bowsim sweep examples/sweeps/setback_vs_backing.json -o sweep.csv -j 4
+    bowsim schema > bow.schema.json
+    bowsim materials
+    bowsim golden --riser-length 560
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+
+def _jsonable(o):
+    if isinstance(o, (np.floating, np.integer)):
+        return o.item()
+    if isinstance(o, np.bool_):
+        return bool(o)
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    if isinstance(o, float) and not np.isfinite(o):
+        return None
+    raise TypeError(type(o))
+
+
+def _fmt(v):
+    if isinstance(v, (bool, np.bool_)):
+        return "yes" if v else "NO"
+    if isinstance(v, (float, np.floating)):
+        return f"{v:.4g}"
+    return str(v)
+
+
+def print_summary(res, stream=sys.stdout):
+    m = res.metrics
+    p = lambda *a: print(*a, file=stream)
+    p(f"\n== {res.assembly.model.name} ==")
+    rows = [
+        ("Draw weight", f"{m['draw_weight_lbf']:.1f} lbf ({m['draw_weight_N']:.0f} N) @ {m['draw_length_mm']:.0f} mm"),
+        ("Brace height", f"{m['brace_height_mm']:.0f} mm"),
+        ("Stored energy", f"{m['stored_energy_J']:.2f} J ({m['stored_energy_ftlbf']:.1f} ft-lbf)"),
+        ("SE / PDF", f"{m['se_per_pdf_in']:.2f} in ({m['se_per_pdf_mm']:.0f} mm)"),
+        ("Static quality q", _fmt(m["static_quality_q"])),
+        ("Hump ratio (A / linear)", _fmt(m["hump_ratio"])),
+        ("Stacking (last 2 in)", f"{m['stacking_rate_lbf_per_in']:.2f} lbf/in"),
+        ("String tension brace/full/max", f"{m['string_tension_brace_N']:.0f} / {m['string_tension_full_draw_N']:.0f} / {m['string_tension_max_static_N']:.0f} N"),
+        ("String length (static)", f"{m['string_length_mm']:.0f} mm"),
+        ("Limb mass (both)", f"{m['limb_mass_g']:.0f} g"),
+        ("Arrow", f"{m['arrow_mass_g']:.0f} g ({m['grains_per_lbf']:.1f} gr/lbf)"),
+        ("Max stress utilisation", f"{m['max_stress_utilisation']*100:.0f} %"),
+        ("Braced stable", _fmt(m["braced_stable"])),
+        ("Lateral stability", _fmt(m["lateral_stability_ok"])),
+        ("Energy balance check", f"{m['energy_balance_error']:.1e}"),
+    ]
+    w = max(len(a) for a, _ in rows)
+    for a, b in rows:
+        p(f"  {a:<{w}}  {b}")
+    p("  Layers:")
+    for L in m["layers"]:
+        p(f"    [{L['layer']}] {L['material']:<34} tension {L['max_tension_MPa']:7.1f}/{L['limit_tension_MPa']:.0f} MPa"
+          f"  compression {L['max_compression_MPa']:7.1f}/{L['limit_compression_MPa']:.0f} MPa"
+          f"  -> {L['utilisation']*100:5.0f} % {'ok' if L['ok'] else 'OVERSTRESSED'}")
+    if res.warnings:
+        p("  Warnings:")
+        for wtxt in res.warnings:
+            p(f"    ! {wtxt}")
+    p("  (Arrow velocity / efficiency / virtual mass: dynamic solver, next phase.)")
+
+
+def cmd_run(a):
+    from .api import simulate
+    from .plotting import report_figure
+    res = simulate(a.model, draw_steps=a.steps)
+    print_summary(res)
+    if a.output:
+        out = Path(a.output)
+        out.mkdir(parents=True, exist_ok=True)
+        stem = Path(a.model).stem
+        (out / f"{stem}.results.json").write_text(json.dumps(res.to_dict(), indent=2, default=_jsonable))
+        if not a.no_plot:
+            report_figure(res, out / f"{stem}.report.png")
+        print(f"\n  wrote {out}/{stem}.results.json" + ("" if a.no_plot else f" and {stem}.report.png"))
+
+
+def cmd_sweep(a):
+    from .sweep import run_spec, rows_to_csv
+    rows, ranked = run_spec(a.spec, processes=a.jobs, progress=not a.quiet)
+    spec = json.loads(Path(a.spec).read_text())
+    keys = spec.get("rank_by", "-stored_energy_J")
+    keys = [keys] if isinstance(keys, str) else keys
+    n_fail = sum(r["status"] != "ok" for r in rows)
+    print(f"\n{len(rows)} designs, {len(ranked)} feasible, {n_fail} failed. Ranked by {keys}:")
+    for r in ranked[: a.top]:
+        ms = ", ".join(f"{k.lstrip('-')}={_fmt(r['metrics'].get(k.lstrip('-')))}" for k in keys)
+        extra = f"  [width x{r['width_scale']:.3f}]" if "width_scale" in r else ""
+        print(f"  #{r['rank']:<3} {r['params']}  ->  {ms}{extra}")
+    if a.output:
+        order = ranked + [r for r in rows if r not in ranked]
+        rows_to_csv(order, a.output)
+        print(f"wrote {a.output}")
+
+
+def cmd_schema(a):
+    from .model import BowModel
+    print(json.dumps(BowModel.model_json_schema(), indent=2))
+
+
+def cmd_materials(a):
+    from .materials import library_as_dict
+    lib = library_as_dict()
+    if a.json:
+        print(json.dumps(lib, indent=2))
+        return
+    print(f"{'key':<18} {'name':<38} {'E GPa':>7} {'rho':>6} {'sig_t':>6} {'sig_c':>6}")
+    for k, m in lib["materials"].items():
+        print(f"{k:<18} {m['name']:<38} {m['E_GPa']:7.1f} {m['rho']:6.0f} {m['sigma_t_MPa']:6.0f} {m['sigma_c_MPa']:6.0f}")
+    print(f"\n{'string':<12} {'name':<30} {'EA/strand N':>12} {'kg/m/strand':>12} {'zeta':>6}")
+    for k, s in lib["strings"].items():
+        print(f"{k:<12} {s['name']:<30} {s['strand_EA']:12.0f} {s['strand_density']:12.2e} {s['damping_ratio']:6.2f}")
+
+
+def cmd_golden(a):
+    from .geometry import golden_riser_layout
+    g = golden_riser_layout(a.riser_length * 1e-3, a.grip_width * 1e-3)
+    print(f"phi = {g['phi']:.5f}")
+    print(f"riser length          {g['riser_length']*1e3:7.1f} mm")
+    print(f"shelf split L1=L/phi  {g['shelf_split_L1']*1e3:7.1f} mm (from the lower end)")
+    print(f"shelf above grip      {g['shelf_height_above_grip']*1e3:7.1f} mm")
+    print(f"grip oval w x d       {g['grip_width']*1e3:.1f} x {g['grip_depth']*1e3:.1f} mm (d/w = phi)")
+    print(f"fadeout length L/phi^4{g['fadeout_length']*1e3:7.1f} mm")
+    for i, e in enumerate(g["ellipses"]):
+        print(f"ellipse {i}: {2*e['semi_major']*1e3:6.1f} x {2*e['semi_minor']*1e3:6.1f} mm")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="bowsim", description="Bow physics & design simulator")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="simulate one bow (brace + force-draw)")
+    r.add_argument("model")
+    r.add_argument("-o", "--output", help="directory for results JSON + report PNG")
+    r.add_argument("--steps", type=int, default=None, help="override draw steps")
+    r.add_argument("--no-plot", action="store_true")
+    r.set_defaults(fn=cmd_run)
+    s = sub.add_parser("sweep", help="run a parameter sweep spec and rank the designs")
+    s.add_argument("spec")
+    s.add_argument("-o", "--output", help="CSV file")
+    s.add_argument("-j", "--jobs", type=int, default=None)
+    s.add_argument("--top", type=int, default=10)
+    s.add_argument("-q", "--quiet", action="store_true")
+    s.set_defaults(fn=cmd_sweep)
+    sc = sub.add_parser("schema", help="print the bow model JSON Schema")
+    sc.set_defaults(fn=cmd_schema)
+    m = sub.add_parser("materials", help="list the material library")
+    m.add_argument("--json", action="store_true")
+    m.set_defaults(fn=cmd_materials)
+    g = sub.add_parser("golden", help="golden-ratio riser layout")
+    g.add_argument("--riser-length", type=float, default=560.0, help="mm")
+    g.add_argument("--grip-width", type=float, default=30.0, help="mm")
+    g.set_defaults(fn=cmd_golden)
+    a = ap.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
