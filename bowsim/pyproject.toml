@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "bowsim"
-version = "0.3.0"
+version = "0.4.0"
 description = "Programmable bow physics & design simulator: nonlinear FEM statics, force-draw, stresses, sweeps"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -13,13 +13,17 @@ dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "pydantic>=2.5"
 
 [project.optional-dependencies]
 ui = ["streamlit>=1.30"]
-test = ["pytest>=7"]
+web = ["fastapi>=0.110", "uvicorn>=0.27"]
+test = ["pytest>=7", "httpx>=0.25"]
 
 [project.scripts]
 bowsim = "bowsim.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+bowsim = ["web/*.html", "web/*.css", "web/*.js", "web/vendor/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

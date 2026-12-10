@@ -50,7 +50,7 @@ import numpy as np
 
 from .api import as_model, get_path, set_path
 from .model import BowModel
-from .sweep import (_run_one, needs_dynamics, feasible, non_dominated_sort, _objective_vector,
+from .sweep import (Cancelled, _run_one, needs_dynamics, feasible, non_dominated_sort, _objective_vector,
                     pareto, DEFAULT_OUTPUTS)
 
 FAIL = 1e12
@@ -160,7 +160,7 @@ class _Evaluator:
 
     def close(self):
         if self.pool:
-            self.pool.shutdown()
+            self.pool.shutdown(cancel_futures=True)
 
     def params(self, z):
         return {v.path: v.decode(zi) for v, zi in zip(self.vars, z)}
@@ -177,17 +177,23 @@ class _Evaluator:
                 todo.append(p)
                 seen.add(k)
         jobs = [(self.base_d, p, self.normalize, self.outputs, self.dyn) for p in todo]
-        rows = list(self.pool.map(_run_one, jobs)) if self.pool and len(jobs) > 1 else \
-            [_run_one(j) for j in jobs]
-        for p, r in zip(todo, rows):
+        it = self.pool.map(_run_one, jobs) if self.pool and len(jobs) > 1 else \
+            (_run_one(j) for j in jobs)
+        rows = []
+        for p, r in zip(todo, it):
             r["eval"] = len(self.history) + 1
             r["generation"] = self.generation
             r["violation"] = violation(r, self.constraints)
             self.cache[self._key(p)] = r
             self.history.append(r)
+            rows.append(r)
+            if callable(self.progress):       # may raise Cancelled
+                self.progress({"evals": len(self.history), "generation": self.generation,
+                               "feasible": sum(h["violation"] == 0 for h in self.history),
+                               "row": r, "best": self.best()})
         if rows:
             self.generation += 1
-        if self.progress and rows:
+        if self.progress is True and rows:
             best = self.best()
             b = "-" if best is None else ", ".join(
                 f"{k.lstrip('-')}={best['metrics'].get(k.lstrip('-')):.4g}" for k in self.objectives)
@@ -307,9 +313,14 @@ def optimize(base: Union[BowModel, dict, str], variables: Dict[str, Any],
              normalize_draw_weight_lbf: float | None = None,
              method: str | None = None, budget: int = 150, population: int | None = None,
              processes: int | None = None, seed: int | None = 0,
-             outputs: Sequence[str] | None = None, progress: bool = False) -> OptimizeResult:
+             outputs: Sequence[str] | None = None, progress=False) -> OptimizeResult:
     """Optimise a bow design.  See the module docstring for the variable,
-    objective and constraint formats."""
+    objective and constraint formats.
+
+    ``progress``: True prints a line per generation; a callable is called after
+    every design with ``{"evals", "generation", "feasible", "row", "best"}`` and
+    may raise :class:`bowsim.sweep.Cancelled` to stop (the result then holds the
+    designs evaluated so far, with ``message == "cancelled"``)."""
     objectives = [objectives] if isinstance(objectives, str) else list(objectives)
     if not objectives:
         raise ValueError("at least one objective is needed")
@@ -386,24 +397,32 @@ def optimize(base: Union[BowModel, dict, str], variables: Dict[str, Any],
             message = f"{budget} Latin-hypercube samples"
         else:
             raise ValueError(f"unknown method {method!r}")
+    except Cancelled:
+        message = "cancelled"
     finally:
         ev.close()
 
     hist = ev.history
     best = ev.best()
-    best_model = None
-    if best is not None:
-        d = json.loads(json.dumps(base_d))
-        for k, v in best["params"].items():
-            set_path(d, k, v)
-        if best.get("width_scale") and normalize_draw_weight_lbf:
-            from .sweep import _scale_width
-            # width is scaled relative to the varied design's own width
-            _scale_width(d, best["width_scale"] / _width_ratio(base_d, d))
-        best_model = BowModel.model_validate(d)
+    best_model = row_model(base_d, best) if best is not None else None
     front = pareto(hist, objectives, constraints) if len(objectives) > 1 else \
         ([best] if best else [])
     return OptimizeResult(method, objectives, vars_, hist, best, best_model, front, str(message))
+
+
+def row_model(base: Union[BowModel, dict, str], row: dict) -> BowModel:
+    """The model of one evaluated design (a sweep or optimiser row): the base
+    with the row's parameters applied and, if it was normalised to a draw
+    weight, its limb width rescaled to match."""
+    base_d = as_model(base).model_dump(mode="json")
+    d = json.loads(json.dumps(base_d))
+    for k, v in row["params"].items():
+        set_path(d, k, v)
+    if row.get("width_scale"):
+        from .sweep import _scale_width
+        # width_scale is relative to the base; the varied design may differ already
+        _scale_width(d, row["width_scale"] / _width_ratio(base_d, d))
+    return BowModel.model_validate(d)
 
 
 def _width_ratio(base_d, d):

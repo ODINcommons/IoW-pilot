@@ -6,13 +6,16 @@ straight, working-recurve and static-recurve (siyah) bows, multi-layer laminates
 and natural or modern materials. Everything is scriptable for parameter sweeps
 and design ranking.
 
-> **Status: phase 3 of 4 done (optimiser and asymmetric full bow).** It contains the geometry engine, the laminate
+> **Status: all four phases done.** It contains the geometry engine, the laminate
 > and material system, the nonlinear static FEM solver (bracing + force-draw),
 > the dynamic Newmark-β shot simulation (arrow speed, efficiency, virtual mass,
 > dynamic string force, hand shock, dynamic stresses, animated playback),
 > stress and viability checks, the JSON/Python API, sweeps with ranking and
 > Pareto fronts, a constrained design optimiser, a full-bow model for tillered
-> or asymmetric bows and off-centre nocking points, the CLI and a Streamlit workspace. See the [roadmap](#roadmap).
+> or asymmetric bows and off-centre nocking points, the CLI, a JSON web API with a
+> browser workspace (`bowsim serve`) and a Streamlit workspace. See the [roadmap](#roadmap).
+
+![The web workspace](docs/example-output/workspace_results.png)
 
 ![Horn-wood-sinew bow with siyahs](docs/example-output/horn_bow_siyah.report.png)
 
@@ -40,7 +43,8 @@ string force peaks at 5× the draw weight after the arrow has gone.*
 | Plots / reports | **Matplotlib** | Headless PNG reports from the CLI and in batch sweeps. |
 | Interactive UI | **Streamlit** | A working workspace in about 250 lines that calls the same API, with shot playback (frame scrubber and animated GIF). |
 | Batch | `concurrent.futures` process pool | Parameter sweeps scale across cores. BLAS is pinned to one thread per process, because multithreaded BLAS only slows down matrices this small. |
-| Later (phase 4) | FastAPI + React/Plotly front end | Smoother in-browser playback and richer interaction. The JSON schema is already the API contract. |
+| Web service | **FastAPI + uvicorn** | A JSON API over the same engine (simulate, validate, background optimisation and sweep jobs with progress), documented at `/docs`. |
+| Web workspace | **Plain ES-module JavaScript, Plotly (vendored), canvas** | Animated shot playback, synced chart cursors and side-by-side comparison. No build step and no Node toolchain: `pip install` is all it needs, and it works offline. The API is the contract, so a React (or any other) front end can be built on it later. |
 | Possible later speed-up | Numba or a banded/sparse solver | Only if sweeps of more than about 10⁴ designs become routine. |
 
 ## 2. Project structure
@@ -63,11 +67,14 @@ bowsim/
 │   ├── sweep.py              # sweeps (grid/zip), draw-weight normalisation, constraints, ranking, Pareto, CSV
 │   ├── optimize.py           # optimiser: differential evolution, Nelder-Mead, multi-objective Pareto search
 │   ├── plotting.py           # geometry/stress map, force-draw, energy, stresses, shot plots + GIF
+│   ├── webdata.py            # results -> JSON payloads (shapes, stresses, shot frames) for the browser
+│   ├── server.py             # FastAPI service: JSON API, background jobs, serves the workspace
+│   ├── web/                  # browser workspace: index.html, app.js, bowview.js, charts.js, style.css
 │   ├── api.py                # simulate(), variant(), dotted-path helpers
-│   └── cli.py                # bowsim run | sweep | optimize | schema | materials | golden
-├── app/streamlit_app.py      # interactive workspace
+│   └── cli.py                # bowsim run | sweep | optimize | serve | schema | materials | golden
+├── app/streamlit_app.py      # Streamlit workspace (the original UI)
 ├── examples/                 # 5 bows + sweep and optimiser specs
-├── tests/                    # 73 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow
+├── tests/                    # 86 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow, web API
 └── docs/example-output/      # report PNGs for the examples
 ```
 
@@ -75,7 +82,9 @@ bowsim/
 
 ```bash
 cd bowsim
-pip install -e ".[ui,test]"
+pip install -e ".[web,ui,test]"
+
+bowsim serve                                          # web workspace at http://127.0.0.1:8765/
 
 bowsim run examples/glass_recurve.json -o out/       # summary + out/*.results.json + report PNG
 bowsim run examples/horn_bow_siyah.json -o out/ --gif # ... + animated shot (out/*.shot.gif)
@@ -86,7 +95,7 @@ bowsim materials                                      # material library
 bowsim golden --riser-length 560                      # golden-ratio riser layout
 bowsim optimize examples/optimize/recurve_speed.json -j 4 --save best.json --plot opt.png
 bowsim schema > bow.schema.json                       # JSON Schema of the model
-streamlit run app/streamlit_app.py                    # interactive workspace
+streamlit run app/streamlit_app.py                    # Streamlit workspace
 pytest                                                # test suite (about 1.5 min)
 ```
 
@@ -415,8 +424,8 @@ of a symmetric half:
   arrow leaves);
 * peak hand torque.
 
-In the Streamlit sidebar, "Full bow (asymmetric)" sets the nock height, the
-grip offset and a lower-limb width factor for tillering.
+In both workspaces, "Full bow (asymmetric)" in the editor sets the nock height,
+the grip offset and a lower-limb width factor for tillering.
 
 ![Tillered longbow](docs/example-output/tillered_longbow.report.png)
 
@@ -428,7 +437,69 @@ peak hand torque of 5.5 N·m. The shorter upper limb works harder (116 % of
 its belly limit against 103 % for the lower limb). That is the usual reason
 for a stiffer lower limb, and here the tiller is still not enough.*
 
-## 8. Material data
+## 8. Web workspace and JSON API
+
+`bowsim serve` starts a local web service and opens the workspace in the browser
+(`--port`, `--no-browser`, `-j` for the number of optimiser processes). It runs on
+Windows, macOS and Linux with nothing but the Python packages.
+
+**Workspace tabs:**
+
+* **Editor (left).** Draw, riser, limb width and layers (material and thickness
+  factor), siyah angle, string, arrow, shot and full-bow settings. Every change
+  re-runs the simulation after a short pause; the previous result stays on screen,
+  dimmed, until the new one arrives. Open and save model JSON from the top bar.
+* **Results.** Key numbers, warnings, and the bow's shape: unbraced, braced,
+  the draw, and full draw coloured by stress utilisation. Hover over a limb for the
+  position and utilisation. Charts of draw force, stiffness, stored energy, string
+  tension and the layer stresses along the limb, with a table of every layer
+  against its limits.
+* **Shot.** Animated playback of the shot (play, scrub, slow-motion speed), with
+  the limbs coloured by their instantaneous stress. Time cursors run across the
+  arrow-velocity, string-force, hand-force and energy charts, and clicking a
+  chart jumps playback to that moment.
+* **Compare.** Pin up to four designs: side-by-side playback on the same scale and
+  clock, overlaid force-draw, arrow-velocity and string-force curves, and a
+  metrics table with differences from the first design. Pins are kept in the
+  browser between sessions.
+* **Optimise.** The optimiser of section 6 from the browser: variables, objectives,
+  constraints and draw-weight normalisation. It shows live progress, every design
+  evaluated, the best so far and the Pareto front. Any listed design can be
+  loaded into the editor or pinned for comparison, and a run can be stopped early
+  (the designs already evaluated are kept).
+* **Model JSON.** The full model with defaults, editable, with schema validation.
+
+**Colour.** Stress uses one blue ramp from 0 to 100 % of the working limit, and
+the status red (with a ⚠ label) above it, instead of a rainbow scale. Pinned
+designs keep their colour when others are removed. There is a dark theme.
+
+![Comparing three bows](docs/example-output/workspace_compare.png)
+
+**API** (interactive documentation at `http://127.0.0.1:8765/docs`):
+
+| Endpoint | Does |
+|---|---|
+| `GET /api/info` | version, examples, material library, metric names |
+| `GET /api/examples/{name}`, `GET /api/schema` | an example model; the model's JSON Schema |
+| `POST /api/validate` `{"model"}` | the model with defaults, or field-by-field errors (422) |
+| `POST /api/simulate` `{"model", "dynamics"?, "frames"?}` | metrics, curves, shapes with stresses, layer stresses, shot time series and playback frames (cached) |
+| `POST /api/jobs` `{"kind": "optimize" \| "sweep", "spec"}` | start a background job; `spec` is an optimiser or sweep spec whose `base` is a model |
+| `GET /api/jobs/{id}?since=n` | status, progress, the designs evaluated after `n`, the result |
+| `POST /api/jobs/{id}/cancel` | stop early, keeping the finished designs |
+| `GET /api/jobs/{id}/model/{eval}` | the model of any evaluated design, ready to simulate or save |
+
+```python
+import httpx, json
+m = json.load(open("examples/yew_longbow.json"))
+r = httpx.post("http://127.0.0.1:8765/api/simulate", json={"model": m}, timeout=60).json()
+r["metrics"]["arrow_velocity_m_s"], len(r["shot"]["frames"])
+```
+
+From Python, `bowsim.sweep` and `bowsim.optimize` also take a callable
+`progress`, called after each design; raising `bowsim.sweep.Cancelled` from it
+stops the run and keeps the results so far.
+
+## 9. Material data
 
 The presets in `materials.py` are **indicative** (natural materials vary by ±30%).
 Calibrate them against your own stock and override them per model in
@@ -444,7 +515,12 @@ that flag as conservative for confined cores, not as a predicted failure.
 3. **Phase 3: optimiser and asymmetry (done).**
    * Optimiser: differential evolution and Nelder–Mead with constraints, a multi-objective Pareto search, Pareto ranking in sweeps, CLI and UI.
    * Full-bow model: tillered or asymmetric limbs, off-centre grip and nocking point, in statics and the shot; tiller, nock-line rotation, transverse nock speed and hand torque.
-4. **Phase 4: front end.** FastAPI service and a React/Plotly workspace with animated shot playback and side-by-side design comparison.
+4. **Phase 4: front end (done).** FastAPI service with background optimisation and sweep jobs, and a browser workspace (plain JavaScript and Plotly, no build step) with live editing, animated shot playback, side-by-side comparison of up to four designs and the optimiser.
+
+Possible next steps: a riser mass and compliant hand model for felt hand shock; a
+multi-node string for string-wave effects; three-dimensional limb twist (lateral
+stability beyond the width ≥ thickness check); calibration of the material presets
+against chronograph and draw-board measurements.
 
 ## Licence
 

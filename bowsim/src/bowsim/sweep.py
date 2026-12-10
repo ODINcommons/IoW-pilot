@@ -106,6 +106,10 @@ def needs_dynamics(keys: Iterable[str]) -> bool:
     return any(k.lstrip("-") in DYNAMIC_KEYS for k in keys)
 
 
+class Cancelled(Exception):
+    """Raised by a progress callback to stop a sweep or optimisation early."""
+
+
 def _run_one(args):
     base, changes, normalize, outputs = args[:4]
     want_dyn = args[4] if len(args) > 4 else True
@@ -149,8 +153,12 @@ def sweep(base: Union[BowModel, dict, str], parameters: Dict[str, Any] | None = 
           mode: str = "grid", points: Sequence[Dict[str, Any]] | None = None,
           normalize_draw_weight_lbf: float | None = None,
           outputs: Sequence[str] = DEFAULT_OUTPUTS, processes: int | None = None,
-          progress: bool = False) -> List[dict]:
+          progress=False) -> List[dict]:
     """Run a design sweep; returns one row dict per design point.
+
+    ``progress``: True prints a line per design; a callable is called with
+    ``{"done", "total", "row"}`` after each design and may raise
+    :class:`Cancelled` to stop early (the finished rows are returned).
 
     The shot simulation only runs if one of ``outputs`` is a shot quantity."""
     base_d = as_model(base).model_dump(mode="json")
@@ -160,17 +168,28 @@ def sweep(base: Union[BowModel, dict, str], parameters: Dict[str, Any] | None = 
     if processes is None:
         processes = min(len(jobs), os.cpu_count() or 1)
     rows = []
-    if processes <= 1 or len(jobs) == 1:
-        for i, j in enumerate(jobs):
-            rows.append(_run_one(j))
-            if progress:
-                print(f"[{i+1}/{len(jobs)}] {j[1]} -> {rows[-1]['status']}", flush=True)
-    else:
-        with ProcessPoolExecutor(processes) as ex:
-            for i, r in enumerate(ex.map(_run_one, jobs)):
-                rows.append(r)
-                if progress:
-                    print(f"[{i+1}/{len(jobs)}] {r['params']} -> {r['status']}", flush=True)
+
+    def report(i, r):
+        if callable(progress):
+            progress({"done": i + 1, "total": len(jobs), "row": r})
+        elif progress:
+            print(f"[{i+1}/{len(jobs)}] {r['params']} -> {r['status']}", flush=True)
+
+    try:
+        if processes <= 1 or len(jobs) == 1:
+            for i, j in enumerate(jobs):
+                rows.append(_run_one(j))
+                report(i, rows[-1])
+        else:
+            ex = ProcessPoolExecutor(processes)
+            try:
+                for i, r in enumerate(ex.map(_run_one, jobs)):
+                    rows.append(r)
+                    report(i, r)
+            finally:
+                ex.shutdown(cancel_futures=True)
+    except Cancelled:
+        pass                       # return the rows finished so far
     return rows
 
 

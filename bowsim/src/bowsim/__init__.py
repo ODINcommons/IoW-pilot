@@ -16,7 +16,7 @@ import os as _os
 for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     _os.environ.setdefault(_v, "1")
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from .model import BowModel  # noqa: E402
 from .api import simulate, variant, as_model, get_path, set_path  # noqa: E402

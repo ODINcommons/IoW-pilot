@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bowsim workspace</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/vendor/plotly-basic.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">bowsim <span id="version" class="muted"></span></div>
+  <label class="field-inline">Design
+    <select id="example"></select>
+  </label>
+  <button id="upload-btn" class="btn">Open JSON…</button>
+  <input id="upload" type="file" accept=".json,application/json" hidden>
+  <button id="download" class="btn">Save JSON</button>
+  <span class="spacer"></span>
+  <span id="status" class="status" role="status" aria-live="polite"></span>
+  <button id="pin" class="btn btn-primary" title="Add the current design to the comparison">Pin to compare</button>
+  <button id="theme" class="btn btn-ghost" title="Switch light / dark">Dark</button>
+</header>
+
+<div class="layout">
+  <aside id="editor" class="editor" aria-label="Design editor"></aside>
+
+  <main>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="results" aria-selected="true">Results</button>
+      <button role="tab" data-tab="shot">Shot</button>
+      <button role="tab" data-tab="compare">Compare <span id="pin-count" class="badge" hidden></span></button>
+      <button role="tab" data-tab="optimise">Optimise</button>
+      <button role="tab" data-tab="json">Model JSON</button>
+    </nav>
+
+    <!-- Results -->
+    <section id="tab-results" class="tab" role="tabpanel">
+      <div id="tiles" class="tiles"></div>
+      <ul id="warnings" class="warnings"></ul>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Shape: unbraced, braced and full draw</h3>
+          <div class="bow-wrap"><canvas id="bow" class="bow"></canvas><div class="tip" id="bow-tip" hidden></div></div>
+          <div id="bow-legend" class="legend"></div>
+        </div>
+        <div class="charts-2x2">
+          <div class="card"><h3>Draw force</h3><div id="ch-force" class="chart"></div></div>
+          <div class="card"><h3>Stiffness dF/dx</h3><div id="ch-stiff" class="chart"></div></div>
+          <div class="card"><h3>Stored energy</h3><div id="ch-energy" class="chart"></div></div>
+          <div class="card"><h3>String tension</h3><div id="ch-tension" class="chart"></div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Layer stresses along the limb at full draw</h3>
+        <p class="caption">Solid: back face of each layer; dashed: belly face; thin dotted: working limits (+ tension, − compression). Shaded: rigid sections.</p>
+        <div id="ch-layers" class="chart chart-tall"></div>
+        <table id="layer-table" class="table"></table>
+      </div>
+    </section>
+
+    <!-- Shot -->
+    <section id="tab-shot" class="tab" role="tabpanel" hidden>
+      <div id="shot-tiles" class="tiles"></div>
+      <div id="shot-empty" class="empty" hidden>The shot was not simulated. Turn on “Simulate the shot” in the editor.</div>
+      <div id="shot-body" class="grid-2">
+        <div class="card">
+          <h3>Playback</h3>
+          <div class="bow-wrap"><canvas id="player" class="bow"></canvas></div>
+          <div class="player-controls">
+            <button id="play" class="btn btn-primary" aria-label="Play">▶</button>
+            <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Time">
+            <label class="field-inline">Speed
+              <select id="speed">
+                <option value="2">2 s</option>
+                <option value="5" selected>5 s</option>
+                <option value="12">12 s</option>
+                <option value="30">30 s</option>
+              </select>
+            </label>
+          </div>
+          <div id="frame-info" class="frame-info"></div>
+          <div id="player-legend" class="legend"></div>
+        </div>
+        <div class="stack">
+          <div class="card"><h3>Arrow velocity</h3><div id="ch-vel" class="chart chart-sm"></div></div>
+          <div class="card"><h3>String force</h3><div id="ch-sforce" class="chart chart-sm"></div></div>
+          <div class="card"><h3>Hand (grip) force <span class="muted">+ toward the target</span></h3><div id="ch-grip" class="chart chart-sm"></div></div>
+          <div class="card"><h3>Where the energy goes</h3><div id="ch-epart" class="chart chart-sm"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Compare -->
+    <section id="tab-compare" class="tab" role="tabpanel" hidden>
+      <div id="compare-empty" class="empty">Pin up to four designs with <b>Pin to compare</b> to see them side by side.</div>
+      <div id="compare-body" hidden>
+        <div id="pins" class="pins"></div>
+        <div class="card">
+          <h3>Shot, side by side <span class="muted">same scale, same time</span></h3>
+          <div id="multi" class="multi"></div>
+          <div class="player-controls">
+            <button id="mplay" class="btn btn-primary" aria-label="Play">▶</button>
+            <input id="mscrub" type="range" min="0" max="1000" value="0" aria-label="Time">
+            <span id="mframe-info" class="frame-info"></span>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="card"><h3>Draw force</h3><div id="cc-force" class="chart"></div></div>
+          <div class="card"><h3>Arrow velocity</h3><div id="cc-vel" class="chart"></div></div>
+          <div class="card"><h3>String force</h3><div id="cc-sforce" class="chart"></div></div>
+        </div>
+        <div class="card">
+          <h3>Metrics</h3>
+          <p class="caption">Differences are relative to the first pinned design.</p>
+          <div class="table-scroll"><table id="compare-table" class="table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Optimise -->
+    <section id="tab-optimise" class="tab" role="tabpanel" hidden>
+      <div class="card">
+        <h3>Search the design space</h3>
+        <p class="caption">Starts from the design in the editor. A numeric variable takes a range; fill <i>options</i> (comma-separated) instead to choose between values, e.g. materials. Every candidate can be rescaled in width to the same draw weight.</p>
+        <table id="opt-vars" class="table table-edit"></table>
+        <button id="opt-addvar" class="btn">Add variable</button>
+        <div class="form-row">
+          <fieldset>
+            <legend>Objectives (first = primary; two or more give a Pareto front)</legend>
+            <div id="opt-objs" class="checks"></div>
+          </fieldset>
+          <fieldset>
+            <legend>Constraints</legend>
+            <label>Max static stress <input id="opt-smax" type="number" step="0.05" value="1"> × limit</label>
+            <label>Max dynamic stress <input id="opt-dmax" type="number" step="0.05" value=""> × limit</label>
+            <label>Max width <input id="opt-wmax" type="number" step="1" value=""> mm</label>
+            <label class="check"><input id="opt-lat" type="checkbox" checked> Lateral stability (width ≥ thickness)</label>
+          </fieldset>
+          <fieldset>
+            <legend>Run</legend>
+            <label>Normalise to <input id="opt-norm" type="number" step="1"> lbf <span class="muted">(blank = off)</span></label>
+            <label>Method <select id="opt-method"><option value="">auto</option><option value="de">differential evolution</option><option value="pareto">Pareto (multi-objective)</option><option value="nelder-mead">Nelder–Mead</option><option value="sample">Latin-hypercube sample</option></select></label>
+            <label>Designs to evaluate <input id="opt-budget" type="number" min="10" step="10" value="80"></label>
+            <div class="btn-row">
+              <button id="opt-run" class="btn btn-primary">Run</button>
+              <button id="opt-stop" class="btn" disabled>Stop</button>
+            </div>
+          </fieldset>
+        </div>
+        <div id="opt-progress" class="progress" hidden><div class="bar"></div><span class="label"></span></div>
+      </div>
+      <div id="opt-out" hidden>
+        <div class="grid-2">
+          <div class="card"><h3 id="opt-ch1-title">Progress</h3><div id="opt-ch1" class="chart"></div></div>
+          <div class="card"><h3 id="opt-ch2-title">Designs</h3><div id="opt-ch2" class="chart"></div></div>
+        </div>
+        <div class="card">
+          <h3>Best feasible designs</h3>
+          <div class="table-scroll"><table id="opt-table" class="table"></table></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- JSON -->
+    <section id="tab-json" class="tab" role="tabpanel" hidden>
+      <div class="card">
+        <h3>Model JSON</h3>
+        <p class="caption">The complete model, with every default filled in. Edit and apply to replace the design (the editor's scale factors reset). <a href="/api/schema" target="_blank">JSON Schema</a> · <a href="/docs" target="_blank">API docs</a></p>
+        <textarea id="json" spellcheck="false"></textarea>
+        <div class="btn-row"><button id="json-apply" class="btn btn-primary">Apply</button><span id="json-err" class="err"></span></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script type="module" src="/static/app.js"></script>
+</body>
+</html>

@@ -203,6 +203,15 @@ def cmd_golden(a):
         print(f"ellipse {i}: {2*e['semi_major']*1e3:6.1f} x {2*e['semi_minor']*1e3:6.1f} mm")
 
 
+def cmd_serve(a):
+    try:
+        from .server import serve
+    except ImportError as e:
+        sys.exit(f"The web workspace needs FastAPI and uvicorn: pip install -e \".[web]\"  ({e})")
+    serve(a.host, a.port, open_browser=not a.no_browser, examples_dir=a.examples,
+          processes=a.jobs)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bowsim", description="Bow physics & design simulator")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -233,6 +242,14 @@ def main(argv=None):
     o.add_argument("--top", type=int, default=15)
     o.add_argument("-q", "--quiet", action="store_true")
     o.set_defaults(fn=cmd_optimize)
+    w = sub.add_parser("serve", help="start the web workspace and JSON API")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8765)
+    w.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
+    w.add_argument("--examples", default=None, help="folder of example bow JSON files")
+    w.add_argument("-j", "--jobs", type=int, default=None,
+                   help="processes for optimisation/sweep jobs (default: all cores)")
+    w.set_defaults(fn=cmd_serve)
     sc = sub.add_parser("schema", help="print the bow model JSON Schema")
     sc.set_defaults(fn=cmd_schema)
     m = sub.add_parser("materials", help="list the material library")
