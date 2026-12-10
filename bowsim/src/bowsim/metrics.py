@@ -54,6 +54,13 @@ class StaticResults:
     stress_max: np.ndarray | None = None      # max ratio over the draw (nodes, fibres)
     stress_brace: np.ndarray | None = None
     shot: object | None = None                # dynamics.ShotResult (None if not run)
+    lower_assembly: BowAssembly | None = None  # full (asymmetric) bow: the lower limb
+    stress_max_lower: np.ndarray | None = None
+    stress_full_lower: np.ndarray | None = None
+
+    @property
+    def full_bow(self) -> bool:
+        return self.lower_assembly is not None
 
     # convenient curve arrays -------------------------------------------------
     @property
@@ -122,50 +129,68 @@ def compute_metrics(res: StaticResults) -> dict:
     else:
         stack = k[-1]
 
-    # stresses
-    sig_states = [node_stresses(asm, s) for s in res.states]
-    ratios = np.array([stress_ratios(asm, s) for s in sig_states])
-    res.stress_max = ratios.max(axis=0)
-    res.stress_full = sig_states[-1]
-    res.stress_brace = sig_states[0]
-    fib = asm.node_sections[0].fibres
+    # stresses (both limbs for a full bow)
+    limbs = [("upper", asm, res.states)]
+    if res.full_bow:
+        class _Lower:
+            def __init__(self, st):
+                self.u = st.u_lower
+        limbs.append(("lower", res.lower_assembly, [_Lower(st) for st in res.states]))
     layer_report = []
-    for li, mat in enumerate(asm.layer_materials):
-        cols = [j for j, f in enumerate(fib) if f.layer == li]
-        sig_all = np.array(sig_states)[:, :, cols]
-        rigid = asm.node_rigid
-        sig_all[:, rigid, :] = 0
-        smax, smin = float(sig_all.max()), float(sig_all.min())
-        rmax = float(res.stress_max[:, cols].max())
-        imax = int(np.unravel_index(res.stress_max[:, cols].argmax(), res.stress_max[:, cols].shape)[0])
-        layer_report.append({
-            "layer": li, "material": mat.name,
-            "max_tension_MPa": max(0.0, smax) / 1e6, "max_compression_MPa": max(0.0, -smin) / 1e6,
-            "limit_tension_MPa": mat.sigma_t / 1e6 / m.settings.safety_factor,
-            "limit_compression_MPa": mat.sigma_c / 1e6 / m.settings.safety_factor,
-            "utilisation": rmax, "critical_s_mm": float(asm.s_nodes[imax] * 1e3),
-            "ok": rmax <= 1.0,
-        })
-        if rmax > 1.0:
+    lat_any, lat_s = False, []
+    for limb_name, a_, sts in limbs:
+        sig_states = [node_stresses(a_, s) for s in sts]
+        smax_ratio = np.array([stress_ratios(a_, s) for s in sig_states]).max(axis=0)
+        if limb_name == "upper":
+            res.stress_max, res.stress_full, res.stress_brace = smax_ratio, sig_states[-1], sig_states[0]
+        else:
+            res.stress_max_lower, res.stress_full_lower = smax_ratio, sig_states[-1]
+        fib = a_.node_sections[0].fibres
+        tag = f"{limb_name} limb, " if res.full_bow else ""
+        for li, mat in enumerate(a_.layer_materials):
+            cols = [j for j, f in enumerate(fib) if f.layer == li]
+            sig_all = np.array(sig_states)[:, :, cols]
+            sig_all[:, a_.node_rigid, :] = 0
+            smax, smin = float(sig_all.max()), float(sig_all.min())
+            rmax = float(smax_ratio[:, cols].max())
+            imax = int(np.unravel_index(smax_ratio[:, cols].argmax(), smax_ratio[:, cols].shape)[0])
+            entry = {
+                "layer": li, "material": mat.name,
+                "max_tension_MPa": max(0.0, smax) / 1e6, "max_compression_MPa": max(0.0, -smin) / 1e6,
+                "limit_tension_MPa": mat.sigma_t / 1e6 / m.settings.safety_factor,
+                "limit_compression_MPa": mat.sigma_c / 1e6 / m.settings.safety_factor,
+                "utilisation": rmax, "critical_s_mm": float(a_.s_nodes[imax] * 1e3),
+                "ok": rmax <= 1.0,
+            }
+            if res.full_bow:
+                entry["limb"] = limb_name
+            layer_report.append(entry)
+            if rmax > 1.0:
+                res.warnings.append(
+                    f"Layer {li} ({tag}{mat.name}) overstressed: {rmax*100:.0f}% of its working "
+                    f"limit at s = {a_.s_nodes[imax]*1e3:.0f} mm.")
+        # lateral stability: width < thickness on flexible parts
+        lat = (a_.width < a_.thickness) & ~a_.node_rigid
+        if lat.any():
+            lat_any = True
+            ss = (a_.s_nodes[lat] * 1e3).tolist()
+            lat_s += ss
             res.warnings.append(
-                f"Layer {li} ({mat.name}) overstressed: {rmax*100:.0f}% of its working "
-                f"limit at s = {asm.s_nodes[imax]*1e3:.0f} mm.")
-
-    # lateral stability: width < thickness on flexible parts
-    lat = (asm.width < asm.thickness) & ~asm.node_rigid
-    lat_s = (asm.s_nodes[lat] * 1e3).tolist()
-    if lat.any():
-        res.warnings.append(
-            f"Lateral stability: width < thickness at {lat.sum()} station(s) "
-            f"(s = {min(lat_s):.0f}-{max(lat_s):.0f} mm); risk of limb twist.")
+                f"Lateral stability: {tag}width < thickness at {lat.sum()} station(s) "
+                f"(s = {min(ss):.0f}-{max(ss):.0f} mm); risk of limb twist.")
+    lat = np.array([lat_any])
 
     unstable_draw = [s.xc for s in res.states if not s.stable]
     neg_slope = bool(np.any(k < 0))
     if neg_slope:
         res.warnings.append("Force-draw curve has a negative-slope region (let-off / snap).")
 
-    limb_mass = 2 * asm.limb_mass
-    string_len = 2 * res.braced.L0
+    if res.full_bow:
+        limb_mass = asm.limb_mass + res.lower_assembly.limb_mass
+        string_len = res.braced.L0
+    else:
+        limb_mass = 2 * asm.limb_mass
+        string_len = 2 * res.braced.L0
     string_mass = string_len * asm.string_linear_density
     ma = m.arrow.mass_g * 1e-3
 
@@ -188,9 +213,12 @@ def compute_metrics(res: StaticResults) -> dict:
         "string_length_mm": string_len * 1e3,
         "string_mass_g": string_mass * 1e3,
         "limb_mass_g": limb_mass * 1e3,
+        "max_width_mm": float(max(a_.width[~a_.node_rigid].max() for _, a_, _ in limbs) * 1e3),
+        "max_thickness_mm": float(max(a_.thickness[~a_.node_rigid].max() for _, a_, _ in limbs) * 1e3),
         "arrow_mass_g": ma * 1e3,
         "grains_per_lbf": (ma * 1e3 * 15.4324) / (FD / N_PER_LBF) if FD > 0 else np.nan,
-        "max_stress_utilisation": float(res.stress_max.max()),
+        "max_stress_utilisation": float(max(res.stress_max.max(),
+                                            res.stress_max_lower.max() if res.full_bow else 0.0)),
         "layers": layer_report,
         "braced_stable": res.braced.stable,
         "braced_min_eigenvalue": res.braced.min_eig,
@@ -200,16 +228,45 @@ def compute_metrics(res: StaticResults) -> dict:
         "string_contact_at_brace": len(res.braced.contact_nodes) > 0,
         "negative_slope": neg_slope,
     }
+    if res.full_bow:
+        metrics.update(asymmetry_metrics(res))
     metrics.update(dynamic_metrics(res, A))
     res.metrics = metrics
     return metrics
+
+
+def asymmetry_metrics(res: StaticResults) -> dict:
+    """Full-bow quantities: tiller, nock line rotation, tension split."""
+    b, d = res.braced, res.states[-1]
+    asm_u, asm_l = res.assembly, res.lower_assembly
+    # tiller: perpendicular distance from the braced string to each limb root
+    # (pocket), upper minus lower; + = upper limb further from the string
+    p = b.string_points
+    a_, c_ = p[0], p[-1]                         # lower nock, upper nock
+    t = (c_ - a_) / np.linalg.norm(c_ - a_)
+    nrm = np.array([-t[1], t[0]])
+
+    def dist(q):
+        return abs((q - a_) @ nrm)
+    root_u = asm_u.mesh.X0[0]
+    root_l = asm_l.mesh.X0[0] * np.array([1.0, -1.0])
+    return {
+        "tiller_mm": (dist(root_u) - dist(root_l)) * 1e3,
+        "nock_angle_brace_deg": float(np.degrees(b.phi)),
+        "nock_angle_full_draw_deg": float(np.degrees(d.phi)),
+        "bow_rotation_during_draw_deg": float(np.degrees(b.phi - d.phi)),
+        "nock_height_full_draw_mm": d.y_nock * 1e3,
+        "string_split_upper": b.sigma,
+        "string_tension_upper_full_draw_N": d.tension_upper,
+        "string_tension_lower_full_draw_N": d.tension_lower,
+    }
 
 
 DYNAMIC_KEYS = ("arrow_velocity_m_s", "arrow_velocity_fps", "arrow_energy_J", "efficiency",
                 "virtual_mass_g", "exit_time_ms", "peak_string_force_N",
                 "peak_string_force_post_exit_N", "string_force_ratio", "peak_grip_force_N",
                 "peak_recoil_N", "limb_frequency_hz", "max_stress_utilisation_dynamic",
-                "dynamic_energy_error")
+                "dynamic_energy_error", "nock_transverse_velocity_m_s", "peak_hand_torque_Nm")
 
 
 def dynamic_metrics(res: StaticResults, A: float) -> dict:
@@ -241,12 +298,22 @@ def dynamic_metrics(res: StaticResults, A: float) -> dict:
         "peak_grip_force_N": float(np.abs(P).max()),
         "peak_recoil_N": float(max(0.0, -P.min())),
         "limb_frequency_hz": sh.omega0 / (2 * np.pi),
-        "max_stress_utilisation_dynamic": float(sh.stress_max.max()),
+        "max_stress_utilisation_dynamic": float(max(
+            sh.stress_max.max(), getattr(sh, "stress_max_lower", np.zeros(1)).max())),
         "dynamic_energy_error": float(np.ptp(tot) / A) if A > 0 else np.nan,
     })
-    if sh.stress_max.max() > max(1.0, res.stress_max.max() * 1.05):
-        i = np.unravel_index(sh.stress_max.argmax(), sh.stress_max.shape)
+    if getattr(sh, "full_bow", False):
+        out["nock_transverse_velocity_m_s"] = float(sh.nock_transverse_velocity_exit)
+        out["peak_hand_torque_Nm"] = float(np.abs(sh.grip_torque).max())
+    static_max = max(res.stress_max.max(),
+                     res.stress_max_lower.max() if res.stress_max_lower is not None else 0.0)
+    dyn_max = out["max_stress_utilisation_dynamic"]
+    if dyn_max > max(1.0, static_max * 1.05):
+        lower = sh.stress_max.max() < dyn_max
+        sm, a_ = (sh.stress_max_lower, res.lower_assembly) if lower else (sh.stress_max, asm)
+        i = np.unravel_index(sm.argmax(), sm.shape)
         res.warnings.append(
-            f"Dynamic stress during the shot reaches {sh.stress_max.max()*100:.0f}% of the "
-            f"working limit (s = {asm.s_nodes[i[0]]*1e3:.0f} mm), above the static peak.")
+            f"Dynamic stress during the shot reaches {dyn_max*100:.0f}% of the working limit "
+            f"({'lower limb, ' if lower else ''}s = {a_.s_nodes[i[0]]*1e3:.0f} mm), "
+            "above the static peak.")
     return out

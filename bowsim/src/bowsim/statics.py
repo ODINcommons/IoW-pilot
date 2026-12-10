@@ -175,6 +175,64 @@ class StaticSolver:
         info["J"] = J
         return Eb, Es, fr, Kr, info
 
+    def half_eval(self, v, cy, L0, want_K=True):
+        """Extended evaluation used by the full (asymmetric) bow model.
+
+        The string centre sits at (x_C, cy) instead of (x_C, 0).  As the
+        string energy only depends on positions relative to C, this equals
+        shifting every limb node by -cy for the string.  Returns reduced
+        quantities over v_ext = [v, cy] (length n + 1), limb and string parts
+        kept apart, plus the L0-derivatives the full model needs."""
+        nl, nfu = self.nl, self.n_full
+        u = self.expand(v)
+        Eb, fb, Kb = self.mesh.assemble(u[:nl], want_K)
+        us = u.copy()
+        ny = np.arange(1, nl, 3)
+        us[ny] -= cy
+        Es, gs, Hs, info = self.string.evaluate(us, L0, want_K)
+        ext = lambda g: np.append(g, -g[ny].sum())          # d/dcy = -sum over node y
+        fb_e = np.zeros(nfu + 1); fb_e[:nl] = fb
+        gs_e = ext(gs)
+        G_e = ext(info["G"])
+        dg_e = ext(self.string.dgrad_dL0(us, L0, info))
+        Kb_e = Hs_e = None
+        if want_K:
+            Kb_e = np.zeros((nfu + 1, nfu + 1)); Kb_e[:nl, :nl] = Kb
+            Hs_e = np.zeros((nfu + 1, nfu + 1)); Hs_e[:nfu, :nfu] = Hs
+            col = -Hs[:, ny].sum(1)
+            Hs_e[:nfu, nfu] = col; Hs_e[nfu, :nfu] = col
+            Hs_e[nfu, nfu] = Hs[np.ix_(ny, ny)].sum()
+        # reduction: J_ext = blockdiag(J, 1)
+        if len(self.slaves):
+            J, d2 = self._jac(v)
+            Je = np.zeros((nfu + 1, self.n + 1)); Je[:nfu, :self.n] = J; Je[nfu, self.n] = 1.0
+        else:
+            J = d2 = Je = None
+        r = np.append(self.red_to_full, nfu)
+
+        def red_vec(g):
+            return g[r] if Je is None else Je.T @ g
+
+        def red_mat(H, g):
+            if H is None:
+                return None
+            if Je is None:
+                return H[np.ix_(r, r)]
+            Hr = Je.T @ H @ Je
+            for i, (j, k) in enumerate(zip(self.slaves, self.slave_master_red)):
+                Hr[3 * k + 2, 3 * k + 2] += g[3 * j] * d2[i, 0] + g[3 * j + 1] * d2[i, 1]
+            return Hr
+
+        fac, EA, L = info["fac"], self.string.EA, info["L"]
+        return {"Eb": Eb, "Es": Es,
+                "fb": red_vec(fb_e), "fs": red_vec(gs_e),
+                "Kb": red_mat(Kb_e, fb_e), "Ks": red_mat(Hs_e, gs_e),
+                "G": red_vec(G_e), "dg": red_vec(dg_e),
+                "dE": -0.5 * fac * EA * (L * L / (L0 * L0) - 1.0),     # dEs/dL0
+                "d2E": fac * EA * L * L / L0 ** 3,                      # d2Es/dL0^2
+                "info": info, "u": u, "J": J, "d2": d2, "fb_full": fb,
+                "Kb_root": Kb[:3] if want_K else None}
+
     def _tol(self, info):
         return self.tol * max(1.0, abs(info["T"]))
 
@@ -334,7 +392,7 @@ class StaticSolver:
         """Follow the equilibrium path from z until g(z) changes sign from
         negative to >= 0.  Returns (z_end, n_limit_points)."""
         scale = abs(ds)
-        ds_max = 8 * scale
+        ds_max = 40 * scale     # Newton converges in ~2 iterations: let steps grow
         self._L0_fixed = fixed if param == "xc" else None
         t = self._tangent(z, param, fixed, direction=direction)
         gz = g(z)

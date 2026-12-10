@@ -1,0 +1,92 @@
+{
+  "name": "Tillered yew longbow 72in (full-bow model)",
+  "comment": "The yew longbow with a traditional set-up: the arrow pass sits 25 mm above the riser centre, the nocking point 10 mm above the arrow line, and the lower limb is 8 % wider (stiffer) to tiller it. Simulated as a full, asymmetric bow.",
+  "riser": {
+    "length_mm": 100,
+    "setback_mm": 0,
+    "limb_angle_deg": 0,
+    "fadeout_mm": 60,
+    "fadeout_stiffness_factor": 3
+  },
+  "limb": {
+    "profile": [
+      {
+        "type": "line",
+        "length_mm": 864
+      }
+    ],
+    "width": {
+      "pos": [
+        0,
+        0.5,
+        1
+      ],
+      "mm": [
+        30,
+        25,
+        12
+      ]
+    },
+    "layers": [
+      {
+        "material": "yew_sap",
+        "thickness": {
+          "pos": [
+            0,
+            1
+          ],
+          "mm": [
+            6,
+            4
+          ]
+        }
+      },
+      {
+        "material": "yew_heart",
+        "thickness": {
+          "pos": [
+            0,
+            0.5,
+            1
+          ],
+          "mm": [
+            14.5,
+            11.5,
+            8
+          ]
+        }
+      }
+    ],
+    "elements": 40
+  },
+  "string": {
+    "material": "dacron",
+    "strands": 14
+  },
+  "draw": {
+    "brace_height_mm": 165,
+    "draw_length_mm": 711,
+    "steps": 60
+  },
+  "arrow": {
+    "mass_g": 35
+  },
+  "asymmetry": {
+    "grip_offset_mm": 25,
+    "nock_height_mm": 10,
+    "lower_limb": {
+      "width": {
+        "pos": [
+          0,
+          0.5,
+          1
+        ],
+        "mm": [
+          32.4,
+          27.0,
+          12.96
+        ]
+      }
+    }
+  }
+}

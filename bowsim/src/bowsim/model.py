@@ -8,7 +8,7 @@ Export the JSON Schema with ``bowsim schema`` or ``BowModel.model_json_schema()`
 
 from __future__ import annotations
 
-from typing import Annotated, Dict, List, Literal, Optional, Union
+from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -169,6 +169,21 @@ class SettingsSpec(_Base):
     brace_steps: int = Field(20, ge=2)
 
 
+class AsymmetrySpec(_Base):
+    """Full-bow model: upper and lower limbs may differ, the grip need not be
+    centred and the nocking point may sit off the pivot line.  When this block
+    is present the whole bow is simulated (not a symmetric half)."""
+    lower_limb: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="Fields of the lower limb that differ from `limb` (each given field "
+                    "replaces the upper limb's), e.g. {\"width\": ...} or {\"profile\": [...]}.")
+    grip_offset_mm: float = Field(0.0, description="Pivot point above the riser centre; + makes the "
+                                                   "upper riser half shorter (a low grip, e.g. a "
+                                                   "yumi, is negative).")
+    nock_height_mm: float = Field(0.0, description="Nocking point above the pivot line at brace "
+                                                   "(along the string).")
+
+
 class DynamicsSpec(_Base):
     enabled: bool = Field(True, description="Run the Newmark-beta shot simulation.")
     limb_damping_ratio: float = Field(0.02, ge=0, le=0.5,
@@ -176,10 +191,12 @@ class DynamicsSpec(_Base):
                                                   "(Rayleigh D = alpha K, alpha = 2 zeta_0/omega_0).")
     time_span_factor: float = Field(1.5, ge=1.0,
                                     description="Simulate up to this multiple of the arrow exit time.")
-    steps_per_period: int = Field(400, ge=20,
+    steps_per_period: int = Field(200, ge=20,
                                   description="Max time step = T_1 / this (T_1: drawn bow + arrow).")
-    tolerance: float = Field(1e-6, gt=0,
-                             description="Local Newmark error tolerance, relative to the power stroke.")
+    tolerance: float = Field(1e-5, gt=0,
+                             description="Local Newmark error tolerance, relative to the power stroke "
+                                         "(1e-5: launch speed within ~0.05 %, peak forces ~0.5 %; "
+                                         "1e-6 for reference runs).")
     max_time_s: float = Field(0.1, gt=0)
     snapshots: int = Field(60, ge=2, description="Shape snapshots stored for playback.")
 
@@ -196,6 +213,8 @@ class BowModel(_Base):
                                                description="Custom/overridden materials by key.")
     settings: SettingsSpec = SettingsSpec()
     dynamics: DynamicsSpec = DynamicsSpec()
+    asymmetry: Optional[AsymmetrySpec] = Field(
+        None, description="Present -> simulate the full (possibly asymmetric) bow.")
 
     @classmethod
     def load(cls, path) -> "BowModel":

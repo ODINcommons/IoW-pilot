@@ -82,6 +82,55 @@ class ShotResult:
                                            "launch_velocity": self.launch_velocity}
 
 
+def limb_mass_vector(S: StaticSolver, extra_tip: float = 0.0) -> np.ndarray:
+    """Lumped limb masses / inertias on the full DOF vector (x_C entry zero);
+    ``extra_tip`` is added to the translational mass of the tip node."""
+    asm = S.asm
+    mf = np.zeros(S.n_full)
+    mf[0:S.nl:3] = asm.node_mass
+    mf[1:S.nl:3] = asm.node_mass
+    mf[2:S.nl:3] = asm.node_inertia
+    tip = asm.mesh.n_nodes - 1
+    mf[3 * tip] += extra_tip
+    mf[3 * tip + 1] += extra_tip
+    return mf
+
+
+def reduced_mass(S: StaticSolver, J, m_full):
+    if J is None:
+        return np.diag(m_full[S.red_to_full])
+    return (J.T * m_full) @ J
+
+
+def centripetal(S: StaticSolver, vel, J, d2, m_full):
+    """Inertia force of slaved (rigid-ear) nodes due to the master's spin."""
+    if J is None:
+        return np.zeros(S.n)
+    km = S.slave_master_red
+    w2 = vel[3 * km + 2] ** 2
+    acc = np.zeros(S.n_full)
+    acc[3 * S.slaves] = d2[:, 0] * w2
+    acc[3 * S.slaves + 1] = d2[:, 1] * w2
+    return J.T @ (m_full * acc)
+
+
+def limb_frequency(S: StaticSolver) -> float:
+    """First natural frequency [rad/s] of the unbraced limb (no string),
+    clamped at the riser."""
+    v = np.zeros(S.n)
+    e = S.half_eval(v, 0.0, 1.0)
+    m = S.ic
+    K = e["Kb"][:m, :m]
+    J, _ = S._jac(v) if len(S.slaves) else (None, None)
+    mf = limb_mass_vector(S)
+    mf[S.nl] = 1.0
+    M = reduced_mass(S, J, mf)[:m, :m]
+    fr = S.free
+    lam = sla.eigh(K[np.ix_(fr, fr)], M[np.ix_(fr, fr)], eigvals_only=True,
+                   subset_by_index=[0, 0])[0]
+    return float(np.sqrt(max(lam, 1e-12)))
+
+
 class DynamicSolver:
     def __init__(self, asm: BowAssembly, statics: StaticSolver, braced: State, drawn: State):
         self.asm = asm
@@ -176,29 +225,7 @@ class DynamicSolver:
                     info=info, J=J, d2=d2, fb_full=fb_f, Kb_full=Kb_f)
 
     def _limb_frequency(self):
-        """First natural frequency of the unbraced limb (no string), clamped at the riser."""
-        S = self.S
-        v = np.zeros(self.n)
-        u = S.expand(v)
-        _, fb, Kb = S.mesh.assemble(u[:self.nl], True)
-        fb_f = np.zeros(S.n_full); fb_f[:self.nl] = fb
-        Kb_f = np.zeros((S.n_full, S.n_full)); Kb_f[:self.nl, :self.nl] = Kb
-        J, d2 = self._J(v)
-        _, Kr = self._reduce(J, fb_f, Kb_f, d2)
-        M = self._reduce_mass(J, self.asm_mass_limb_only())
-        fr = S.free
-        lam = sla.eigh(Kr[np.ix_(fr, fr)], M[np.ix_(fr, fr)], eigvals_only=True,
-                       subset_by_index=[0, 0])[0]
-        return float(np.sqrt(max(lam, 1e-12)))
-
-    def asm_mass_limb_only(self):
-        S = self.S
-        mf = np.zeros(S.n_full)
-        mf[0:self.nl:3] = self.asm.node_mass
-        mf[1:self.nl:3] = self.asm.node_mass
-        mf[2:self.nl:3] = self.asm.node_inertia
-        mf[self.nl] = 1.0      # dummy, x_C is excluded from the limb problem
-        return mf
+        return limb_frequency(self.S)
 
     # ------------------------------------------------------------------ forces
     def _string_damping(self, p, vel):

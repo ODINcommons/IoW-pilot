@@ -120,45 +120,41 @@ class StringModel:
         dLdp = np.zeros_like(pts)
         dLdp[:-1] -= e
         dLdp[1:] += e
-        # Jacobians: vertex k -> list of (dof index, 2-vector d p / d dof)
+        # vertex Jacobians: vertex k touches 3 dofs (x, y, theta of its node);
+        # vertex 0 (string centre C) only x_C -> padded with zero columns
+        path = np.asarray(path)
+        nodes = self.node[path]
+        nv = len(path) + 1
+        idx = np.empty((nv, 3), dtype=int)
+        V = np.zeros((nv, 3, 2))                 # V[k, j] = d p_k / d dof idx[k, j]
+        idx[0] = self.xc_dof
+        V[0, 0] = (1.0, 0.0)
+        idx[1:, 0] = 3 * nodes
+        idx[1:, 1] = 3 * nodes + 1
+        idx[1:, 2] = 3 * nodes + 2
+        V[1:, 0] = (1.0, 0.0)
+        V[1:, 1] = (0.0, 1.0)
+        V[1:, 2] = dP[path]
         G = np.zeros(nd)
-        G[self.xc_dof] += dLdp[0, 0]
-        jac = [[(self.xc_dof, np.array([1.0, 0.0]))]]
-        for k, ci in enumerate(path, start=1):
-            nnode = self.node[ci]
-            j = [(3 * nnode, np.array([1.0, 0.0])), (3 * nnode + 1, np.array([0.0, 1.0])),
-                 (3 * nnode + 2, dP[ci])]
-            jac.append(j)
-            for dof, v in j:
-                G[dof] += dLdp[k] @ v
+        np.add.at(G, idx.ravel(), (V @ dLdp[:, :, None]).ravel())
         k_ax = self.EA / L0
         stretch = L - L0
         fac = 1.0 if stretch >= 0 else COMPRESSION_FACTOR
         T = fac * k_ax * stretch
         E = 0.5 * fac * k_ax * stretch ** 2
         grad = T * G
-        info = {"L": L, "T": T, "path": path, "points": pts, "G": G, "fac": fac}
+        info = {"L": L, "T": T, "path": list(path), "points": pts, "G": G, "fac": fac}
         if not want_K:
             return E, grad, None, info
-        # Hessian of L
+        # Hessian of L: per segment, the 6 dofs of its two end vertices
+        Pm = (np.eye(2)[None] - e[:, :, None] * e[:, None, :]) / lens[:, None, None]
+        Ws = np.concatenate([-V[:-1], V[1:]], axis=1)          # (nseg, 6, 2)
+        Is = np.concatenate([idx[:-1], idx[1:]], axis=1)       # (nseg, 6)
+        Hloc = Ws @ Pm @ Ws.transpose(0, 2, 1)
         HL = np.zeros((nd, nd))
-        for s_i in range(len(lens)):
-            ee = e[s_i]
-            Pm = (np.eye(2) - np.outer(ee, ee)) / lens[s_i]
-            ja, jb = jac[s_i], jac[s_i + 1]
-            for (da, va) in ja:
-                for (db, vb) in ja:
-                    HL[da, db] += va @ Pm @ vb
-                for (db, vb) in jb:
-                    h = -(va @ Pm @ vb)
-                    HL[da, db] += h
-                    HL[db, da] += h
-            for (da, va) in jb:
-                for (db, vb) in jb:
-                    HL[da, db] += va @ Pm @ vb
-        for k, ci in enumerate(path, start=1):
-            th = 3 * self.node[ci] + 2
-            HL[th, th] += dLdp[k] @ (-ddP[ci])
+        np.add.at(HL, (Is[:, :, None], Is[:, :, None].transpose(0, 2, 1)), Hloc)
+        th = 3 * nodes + 2
+        np.add.at(HL, (th, th), -(dLdp[1:] * ddP[path]).sum(1))
         H = fac * k_ax * np.outer(G, G) + T * HL
         return E, grad, H, info
 

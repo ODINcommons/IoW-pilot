@@ -6,12 +6,13 @@ straight, working-recurve and static-recurve (siyah) bows, multi-layer laminates
 and natural or modern materials. Everything is scriptable for parameter sweeps
 and design ranking.
 
-> **Status: phase 2 of 4.** It contains the geometry engine, the laminate
+> **Status: phase 3 of 4 done (optimiser and asymmetric full bow).** It contains the geometry engine, the laminate
 > and material system, the nonlinear static FEM solver (bracing + force-draw),
 > the dynamic Newmark-β shot simulation (arrow speed, efficiency, virtual mass,
 > dynamic string force, hand shock, dynamic stresses, animated playback),
-> stress and viability checks, the JSON/Python API, sweeps with ranking, the CLI
-> and a Streamlit workspace. See the [roadmap](#roadmap).
+> stress and viability checks, the JSON/Python API, sweeps with ranking and
+> Pareto fronts, a constrained design optimiser, a full-bow model for tillered
+> or asymmetric bows and off-centre nocking points, the CLI and a Streamlit workspace. See the [roadmap](#roadmap).
 
 ![Horn-wood-sinew bow with siyahs](docs/example-output/horn_bow_siyah.report.png)
 
@@ -57,14 +58,16 @@ bowsim/
 │   ├── build.py              # BowModel -> discrete half-bow assembly
 │   ├── statics.py            # bracing + force-draw by arc-length path following, snap handling
 │   ├── dynamics.py           # shot: implicit Newmark-beta, arrow separation, damping, adaptive dt
+│   ├── fullbow.py            # full (asymmetric) bow: both limbs, nocking point, statics + shot
 │   ├── metrics.py            # performance, comfort, stress and viability outputs
-│   ├── sweep.py              # sweeps (grid/zip), draw-weight normalisation, constraints, ranking, CSV
+│   ├── sweep.py              # sweeps (grid/zip), draw-weight normalisation, constraints, ranking, Pareto, CSV
+│   ├── optimize.py           # optimiser: differential evolution, Nelder-Mead, multi-objective Pareto search
 │   ├── plotting.py           # geometry/stress map, force-draw, energy, stresses, shot plots + GIF
 │   ├── api.py                # simulate(), variant(), dotted-path helpers
-│   └── cli.py                # bowsim run | sweep | schema | materials | golden
+│   └── cli.py                # bowsim run | sweep | optimize | schema | materials | golden
 ├── app/streamlit_app.py      # interactive workspace
-├── examples/                 # 4 bows + sweep specs
-├── tests/                    # 59 tests: FE/tangent/string FD checks, beam theory, invariants, dynamics
+├── examples/                 # 5 bows + sweep and optimiser specs
+├── tests/                    # 73 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow
 └── docs/example-output/      # report PNGs for the examples
 ```
 
@@ -77,9 +80,11 @@ pip install -e ".[ui,test]"
 bowsim run examples/glass_recurve.json -o out/       # summary + out/*.results.json + report PNG
 bowsim run examples/horn_bow_siyah.json -o out/ --gif # ... + animated shot (out/*.shot.gif)
 bowsim run examples/yew_longbow.json --static         # skip the shot (statics only, faster)
+bowsim run examples/tillered_longbow.json -o out/     # full asymmetric bow: tiller, nock angle, hand torque
 bowsim sweep examples/sweeps/setback_vs_backing.json -o sweep.csv -j 4
 bowsim materials                                      # material library
 bowsim golden --riser-length 560                      # golden-ratio riser layout
+bowsim optimize examples/optimize/recurve_speed.json -j 4 --save best.json --plot opt.png
 bowsim schema > bow.schema.json                       # JSON Schema of the model
 streamlit run app/streamlit_app.py                    # interactive workspace
 pytest                                                # test suite (about 1.5 min)
@@ -107,6 +112,18 @@ rows = bowsim.sweep("examples/glass_recurve.json",
                     normalize_draw_weight_lbf=35)
 best = bowsim.rank(rows, by=["-arrow_velocity_m_s"],
                    constraints={"max_stress_utilisation": {"max": 1.0}})
+front = bowsim.pareto(rows, ["-arrow_velocity_m_s", "max_stress_utilisation"])
+
+# optimise: fastest 35 lbf design whose layers stay within their limits
+opt = bowsim.optimize("examples/glass_recurve.json",
+                      variables={"riser.setback_mm": {"min": -10, "max": 25},
+                                 "limb.profile.1.turn_deg": {"min": 30, "max": 100},
+                                 "limb.layers.1.thickness.mm.0": {"min": 2, "max": 6},
+                                 "limb.layers.0.material": {"values": ["e_glass", "carbon_sm"]}},
+                      objectives="-arrow_velocity_m_s",
+                      constraints={"max_stress_utilisation": {"max": 1.0}},
+                      normalize_draw_weight_lbf=35, budget=200)
+opt.best["metrics"], opt.best_model.save("best.json")
 ```
 
 ### Model file (abridged)
@@ -287,7 +304,131 @@ treating them as absolute.
 | Viability flags | Overstressed layers, lateral stability (width < thickness), braced-equilibrium stability (eigenvalue of the free-string tangent), snap/limit points while bracing or drawing, unstable draw states, unbraceable geometry |
 | Shot (dynamics) | Arrow launch velocity (m/s, ft/s), arrow kinetic energy, efficiency η, Klopsteg virtual mass, exit time, peak string force (overall and after exit, and as a multiple of draw weight), grip force P(t) with peak and recoil, limb first frequency, dynamic stress utilisation, dynamic energy-balance error, time series and shape snapshots for playback |
 
-### Material data
+## 6. Optimisation and Pareto fronts
+
+`bowsim.optimize` (or `bowsim optimize spec.json`) searches a design space.
+
+* **Variables:** any dotted model path. Give a range (`{"min", "max"}`, optionally
+  `"integer": true`) or a set of options (`{"values": [...]}`) for materials,
+  string types and so on. Tapers are reached by index, for example
+  `limb.layers.1.thickness.mm.0`.
+* **Objectives:** any metric, with `-` to maximise. Give one for a single best
+  design, or several for a Pareto front (speed against stress against hand shock).
+* **Constraints:** the same `min` / `max` / `equals` format as sweeps.
+  `normalize_draw_weight_lbf` rescales every candidate's width to the target
+  draw weight, so designs are compared at equal draw weight.
+* **Methods:**
+  * `de`: scipy differential evolution, the default for one objective. It
+    handles constraints with Lampinen's feasibility rules and evaluates each
+    generation in parallel.
+  * `nelder-mead`: a local simplex search from the base design.
+  * `pareto`: multi-objective differential evolution (DEMO), with Deb's
+    constrained domination, non-dominated sorting and crowding distance. This is
+    the default for several objectives.
+  * `sample`: Latin-hypercube sampling.
+* **Speed:** the shot is only simulated when an objective or constraint needs it.
+  A static design costs about 1–2 s; with the shot and width normalisation, about 5 s.
+* **Outputs:** the best design as a ready-to-run model JSON (`--save`), every
+  evaluated design as CSV (`-o`), and a convergence and Pareto plot (`--plot`).
+  The algorithms are tested against analytic problems with known optima and
+  fronts (`tests/test_optimize.py`).
+
+Sweeps can mark Pareto fronts too: add `"pareto": [objectives]` to a sweep spec,
+or call `bowsim.pareto(rows, objectives, constraints)`. Each row gets a
+`pareto_rank`, where 1 means it is on the front.
+
+**Example** (`examples/optimize/recurve_speed.json`). The glass/maple recurve,
+normalised to 35 lbf, is fast (54.0 m/s) but its maple core runs at 165 % of
+its working limit. The optimiser searches over seven variables:
+
+* setback and limb angle;
+* recurve turn;
+* back and belly glass thickness;
+* the core taper at both ends.
+
+The constraints are layers within their static limits (and within 110 % in
+the shot), lateral stability, a stable brace and a maximum width of 55 mm.
+After 245 designs (about 6 min on 4 cores) the best feasible design reaches:
+
+* **53.2 m/s at 35 lbf**;
+* layers at 95 % (static) and 98 % (dynamic) of their limits;
+* 94.5 % efficiency.
+
+It has thicker glass, a thinner and more strongly tapered core, a slightly
+deflexed limb (−8.4°), a gentler recurve (57°) and limbs 19 % wider (52 mm at
+the root). Staying within its limits costs only 0.8 m/s.
+
+![Optimiser convergence](docs/example-output/recurve_speed.optimize.png)
+
+`examples/optimize/speed_vs_stress_vs_shock.json` is a three-objective example.
+It searches for the Pareto front of arrow speed, stress utilisation and hand
+recoil.
+
+## 7. The full bow: tiller, off-centre grip and nocking point
+
+Add an `asymmetry` block to a model and bowsim simulates the whole bow instead
+of a symmetric half:
+
+```jsonc
+"asymmetry": {
+  "grip_offset_mm": 25,          // pivot (arrow pass) above the riser centre
+  "nock_height_mm": 10,          // nocking point above the pivot line at brace
+  "lower_limb": {"width": {...}} // any limb field that differs from `limb`
+}
+```
+
+**Model** (`fullbow.py`).
+
+* **Two limbs.** Each limb is a full limb model with its own clamped root,
+  mesh and string half. The lower limb is solved in a mirrored frame. The
+  riser is rigid and the grip offset shortens one riser half and lengthens
+  the other.
+* **Coupling.** The two halves are coupled only at the nocking point N.
+  N is written in polar coordinates about the grip pivot: the draw `r` and
+  the arrow-line angle `φ`.
+* **The hand is a pivot.** It transmits no moment, so the draw force acts
+  along the pivot line and the bow rotates in the hand until it balances
+  (φ is free while drawing).
+* **Bracing.** N is held at (brace height, nock height). The string slides
+  through the nock, so both halves carry the same tension, while it is
+  shortened to a straight string. The nocking point is then tied on: the
+  string split is fixed for the draw.
+* **Statics.** The same arc-length continuation, snap handling and exact
+  stiffness (by static condensation) as the symmetric model. The tangent is
+  checked against finite differences in the tests.
+* **Shot.** The shot integrates both limbs and both components of the
+  nock's motion. The arrow carries its full mass along its line and a third
+  of it across (a shaft pivoting near its pile). The hand force (both
+  components) and the hand torque about the pivot are recorded.
+* **Validation.** A symmetric bow run through the full model reproduces the
+  half-bow results to round-off (same string length, draw curve and launch
+  speed to 4 digits).
+
+**Extra outputs:**
+
+* tiller: the perpendicular distance from the braced string to each limb
+  root, upper minus lower;
+* nock-line angle at brace and full draw, and how far the bow turns in the
+  hand;
+* upper and lower string tension;
+* the nock's transverse speed at arrow exit (a measure of how cleanly the
+  arrow leaves);
+* peak hand torque.
+
+In the Streamlit sidebar, "Full bow (asymmetric)" sets the nock height, the
+grip offset and a lower-limb width factor for tillering.
+
+![Tillered longbow](docs/example-output/tillered_longbow.report.png)
+
+*`examples/tillered_longbow.json`: the yew longbow with the arrow pass 25 mm
+above centre, the nocking point 10 mm high and an 8 % wider lower limb (1.0 mm
+positive tiller). The bow turns 3.6° in the hand during the draw. The arrow
+leaves at 50.1 m/s, with the nock moving 0.5 m/s across the arrow line and a
+peak hand torque of 5.5 N·m. The shorter upper limb works harder (116 % of
+its belly limit against 103 % for the lower limb). That is the usual reason
+for a stiffer lower limb, and here the tiller is still not enough.*
+
+## 8. Material data
 
 The presets in `materials.py` are **indicative** (natural materials vary by ±30%).
 Calibrate them against your own stock and override them per model in
@@ -300,10 +441,9 @@ that flag as conservative for confined cores, not as a predicted failure.
 
 1. **Phase 1 (done).** Geometry, laminates, materials, static FEM, force-draw, stresses, flags, API, sweeps, CLI, Streamlit.
 2. **Phase 2: dynamics (done).** Newmark-β shot with arrow separation, Rayleigh and string damping, adaptive time step; c_l, η, virtual mass, dynamic string force, grip force/recoil, dynamic stresses; shot plots, GIF and UI playback; dynamic outputs in sweeps. Possible next refinements: riser mass and a compliant hand model for felt hand shock; a distributed (multi-node) string for string-wave effects.
-3. **Phase 3: asymmetry and optimiser.**
-   * A full-bow model for tillered/asymmetric limbs and nocking-point offset.
-   * Gradient-free optimisation (scipy `differential_evolution` / Nelder–Mead) over sweep paths, with constraints.
-   * Pareto ranking (speed against stress against hand shock).
+3. **Phase 3: optimiser and asymmetry (done).**
+   * Optimiser: differential evolution and Nelder–Mead with constraints, a multi-objective Pareto search, Pareto ranking in sweeps, CLI and UI.
+   * Full-bow model: tillered or asymmetric limbs, off-centre grip and nocking point, in statics and the shot; tiller, nock-line rotation, transverse nock speed and hand torque.
 4. **Phase 4: front end.** FastAPI service and a React/Plotly workspace with animated shot playback and side-by-side design comparison.
 
 ## Licence

@@ -1,0 +1,17 @@
+{
+  "comment": "Pareto trade-off for the 35 lbf recurve: arrow speed vs peak stress vs hand recoil, over riser reflex, recurve turn, core taper and backing material.",
+  "base": "../glass_recurve.json",
+  "variables": {
+    "riser.setback_mm": {"min": 0, "max": 25},
+    "limb.profile.1.turn_deg": {"min": 30, "max": 100},
+    "limb.layers.1.thickness.mm.0": {"min": 2.0, "max": 6.0},
+    "limb.layers.0.material": {"values": ["e_glass", "s_glass", "carbon_sm"]}
+  },
+  "objectives": ["-arrow_velocity_m_s", "max_stress_utilisation", "peak_recoil_N"],
+  "constraints": {"braced_stable": {"equals": true}},
+  "normalize_draw_weight_lbf": 35,
+  "method": "pareto",
+  "budget": 160,
+  "population": 20,
+  "seed": 1
+}

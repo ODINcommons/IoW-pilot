@@ -1,0 +1,58 @@
+{
+  "comment": "Fastest 35 lbf glass/maple recurve whose layers stay within their working limits (static and during the shot), with limbs no wider than 55 mm. Width is rescaled to hold 35 lbf for every candidate.",
+  "base": "../glass_recurve.json",
+  "variables": {
+    "riser.setback_mm": {
+      "min": -10,
+      "max": 25
+    },
+    "riser.limb_angle_deg": {
+      "min": -20,
+      "max": 0
+    },
+    "limb.profile.1.turn_deg": {
+      "min": 30,
+      "max": 100
+    },
+    "limb.layers.0.thickness": {
+      "min": 0.4,
+      "max": 1.2
+    },
+    "limb.layers.2.thickness": {
+      "min": 0.4,
+      "max": 1.2
+    },
+    "limb.layers.1.thickness.mm.0": {
+      "min": 2.0,
+      "max": 6.0
+    },
+    "limb.layers.1.thickness.mm.1": {
+      "min": 1.5,
+      "max": 5.0
+    }
+  },
+  "objectives": [
+    "-arrow_velocity_m_s"
+  ],
+  "constraints": {
+    "max_stress_utilisation": {
+      "max": 1.0
+    },
+    "max_stress_utilisation_dynamic": {
+      "max": 1.1
+    },
+    "lateral_stability_ok": {
+      "equals": true
+    },
+    "braced_stable": {
+      "equals": true
+    },
+    "max_width_mm": {
+      "max": 55
+    }
+  },
+  "normalize_draw_weight_lbf": 35,
+  "method": "de",
+  "budget": 240,
+  "seed": 1
+}

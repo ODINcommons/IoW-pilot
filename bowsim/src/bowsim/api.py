@@ -39,16 +39,24 @@ def simulate(model: Union[BowModel, dict, str], draw_steps: int | None = None,
     :class:`~bowsim.dynamics.ShotResult` time series when the shot was run.
     ``dynamics`` overrides ``model.dynamics.enabled``."""
     model = as_model(model)
-    asm = build(model)
-    solver = StaticSolver(asm)
+    if model.asymmetry is not None:
+        from .fullbow import build_halves, FullBowSolver, FullBowDynamics
+        asm, asm_l = build_halves(model)
+        solver = FullBowSolver(asm, asm_l, model.asymmetry.nock_height_mm * 1e-3)
+        shoot = lambda b, d: FullBowDynamics(solver, b, d).run()
+    else:
+        asm, asm_l = build(model), None
+        solver = StaticSolver(asm)
+        shoot = lambda b, d: simulate_shot(asm, solver, b, d)
     unbraced = solver.unbraced()
     braced = solver.brace()
     states = solver.draw(braced, draw_steps)
-    res = StaticResults(asm, unbraced, braced, states, warnings=list(solver.warnings))
+    res = StaticResults(asm, unbraced, braced, states, warnings=list(solver.warnings),
+                        lower_assembly=asm_l)
     run_dyn = model.dynamics.enabled if dynamics is None else dynamics
     if run_dyn:
         try:
-            res.shot = simulate_shot(asm, solver, braced, states[-1])
+            res.shot = shoot(braced, states[-1])
             res.warnings.extend(res.shot.warnings)
         except (SolverError, np.linalg.LinAlgError) as exc:
             res.warnings.append(f"Shot simulation failed: {exc}")

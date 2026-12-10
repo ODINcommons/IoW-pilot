@@ -3,6 +3,7 @@
     bowsim run examples/glass_recurve.json -o out/        # metrics + report PNG + JSON
     bowsim run examples/horn_bow_siyah.json -o out/ --gif # + animated shot playback
     bowsim sweep examples/sweeps/setback_vs_backing.json -o sweep.csv -j 4
+    bowsim optimize examples/optimize/recurve_speed.json -j 4 --save best.json --plot opt.png
     bowsim schema > bow.schema.json
     bowsim materials
     bowsim golden --riser-length 560
@@ -59,6 +60,15 @@ def print_summary(res, stream=sys.stdout):
         ("Lateral stability", _fmt(m["lateral_stability_ok"])),
         ("Energy balance check", f"{m['energy_balance_error']:.1e}"),
     ]
+    if m.get("tiller_mm") is not None:
+        rows += [
+            ("-- Full bow (asymmetric) --", ""),
+            ("Tiller (upper - lower)", f"{m['tiller_mm']:.1f} mm"),
+            ("Nock line angle brace/full", f"{m['nock_angle_brace_deg']:.2f} / {m['nock_angle_full_draw_deg']:.2f} deg "
+                                           f"(bow turns {m['bow_rotation_during_draw_deg']:.2f} deg in the hand)"),
+            ("String tension upper/lower", f"{m['string_tension_upper_full_draw_N']:.0f} / "
+                                           f"{m['string_tension_lower_full_draw_N']:.0f} N at full draw"),
+        ]
     if m.get("arrow_velocity_m_s") is not None:
         rows += [
             ("-- Shot (Newmark-beta) --", ""),
@@ -74,12 +84,16 @@ def print_summary(res, stream=sys.stdout):
             ("Max dynamic stress utilisation", f"{m['max_stress_utilisation_dynamic']*100:.0f} %"),
             ("Dynamic energy balance", f"{m['dynamic_energy_error']:.1e}"),
         ]
+        if m.get("nock_transverse_velocity_m_s") is not None:
+            rows += [("Nock transverse speed at exit", f"{m['nock_transverse_velocity_m_s']:.2f} m/s"),
+                     ("Peak hand torque", f"{m['peak_hand_torque_Nm']:.1f} N m")]
     w = max(len(a) for a, _ in rows)
     for a, b in rows:
         p(f"  {a:<{w}}  {b}")
     p("  Layers:")
     for L in m["layers"]:
-        p(f"    [{L['layer']}] {L['material']:<34} tension {L['max_tension_MPa']:7.1f}/{L['limit_tension_MPa']:.0f} MPa"
+        lim = f"{L['limb'][:2]} " if "limb" in L else ""
+        p(f"    {lim}[{L['layer']}] {L['material']:<34} tension {L['max_tension_MPa']:7.1f}/{L['limit_tension_MPa']:.0f} MPa"
           f"  compression {L['max_compression_MPa']:7.1f}/{L['limit_compression_MPa']:.0f} MPa"
           f"  -> {L['utilisation']*100:5.0f} % {'ok' if L['ok'] else 'OVERSTRESSED'}")
     if res.warnings:
@@ -125,6 +139,36 @@ def cmd_sweep(a):
         order = ranked + [r for r in rows if r not in ranked]
         rows_to_csv(order, a.output)
         print(f"wrote {a.output}")
+
+
+def cmd_optimize(a):
+    from .optimize import run_optimize_spec
+    from .sweep import rows_to_csv
+    res = run_optimize_spec(a.spec, processes=a.jobs, progress=not a.quiet,
+                            budget=a.budget, method=a.method, seed=a.seed)
+    print(f"\n{res.method}: {res.n_evals} designs evaluated ({res.message}).")
+    objs = res.objectives
+    fmt_m = lambda r: ", ".join(f"{k.lstrip('-')}={_fmt(r['metrics'].get(k.lstrip('-')))}" for k in objs)
+    if res.best is None:
+        print("No feasible design found - relax the constraints or widen the variable ranges.")
+    else:
+        b = res.best
+        ws = f"  [width x{b['width_scale']:.3f}]" if b.get("width_scale") else ""
+        print(f"Best ({objs[0]}): {b['params']}{ws}\n   -> {fmt_m(b)}")
+    if len(objs) > 1:
+        print(f"Pareto front ({len(res.front)} designs):")
+        for r in res.front[: a.top]:
+            print(f"  {r['params']}  ->  {fmt_m(r)}")
+    if a.output:
+        rows_to_csv(res.history, a.output)
+        print(f"wrote {a.output} (all evaluated designs)")
+    if a.save and res.best_model is not None:
+        res.best_model.save(a.save)
+        print(f"wrote {a.save} (best design, ready for `bowsim run`)")
+    if a.plot:
+        from .plotting import plot_optimization
+        plot_optimization(res, a.plot)
+        print(f"wrote {a.plot}")
 
 
 def cmd_schema(a):
@@ -177,6 +221,18 @@ def main(argv=None):
     s.add_argument("--top", type=int, default=10)
     s.add_argument("-q", "--quiet", action="store_true")
     s.set_defaults(fn=cmd_sweep)
+    o = sub.add_parser("optimize", help="optimise a design (DE / Nelder-Mead / Pareto)")
+    o.add_argument("spec")
+    o.add_argument("-o", "--output", help="CSV of every evaluated design")
+    o.add_argument("--save", help="write the best design as a bow JSON")
+    o.add_argument("--plot", help="convergence / Pareto plot PNG")
+    o.add_argument("-j", "--jobs", type=int, default=None)
+    o.add_argument("--budget", type=int, default=None, help="override the number of designs")
+    o.add_argument("--method", default=None, choices=["de", "nelder-mead", "pareto", "sample"])
+    o.add_argument("--seed", type=int, default=None)
+    o.add_argument("--top", type=int, default=15)
+    o.add_argument("-q", "--quiet", action="store_true")
+    o.set_defaults(fn=cmd_optimize)
     sc = sub.add_parser("schema", help="print the bow model JSON Schema")
     sc.set_defaults(fn=cmd_schema)
     m = sub.add_parser("materials", help="list the material library")

@@ -1,0 +1,115 @@
+{
+  "name": "Glass/maple working recurve 62in",
+  "comment": "Modern laminated working recurve: E-glass back and belly over a tapered hard-maple core.",
+  "riser": {
+    "length_mm": 533.0,
+    "setback_mm": -1.4323830786388658,
+    "limb_angle_deg": -8.425051562460775,
+    "fadeout_mm": 40.0,
+    "fadeout_stiffness_factor": 4.0,
+    "grip_width_mm": 30.0,
+    "golden_layout": false
+  },
+  "limb": {
+    "profile": [
+      {
+        "rigid": false,
+        "type": "line",
+        "length_mm": 260.0
+      },
+      {
+        "rigid": false,
+        "type": "arc",
+        "length_mm": 160.0,
+        "turn_deg": 57.01566791430417
+      },
+      {
+        "rigid": false,
+        "type": "line",
+        "length_mm": 60.0
+      }
+    ],
+    "width": {
+      "pos": [
+        0.0,
+        0.6,
+        0.9,
+        1.0
+      ],
+      "mm": [
+        52.45006771835121,
+        38.145503795164515,
+        21.45684588478004,
+        16.688657910384475
+      ]
+    },
+    "layers": [
+      {
+        "material": "e_glass",
+        "thickness": 0.8774421026617327
+      },
+      {
+        "material": "hard_maple",
+        "thickness": {
+          "pos": [
+            0.0,
+            0.5,
+            0.8,
+            1.0
+          ],
+          "mm": [
+            3.3832569946384394,
+            1.6012260714489008,
+            3.6,
+            4.5
+          ]
+        }
+      },
+      {
+        "material": "e_glass",
+        "thickness": 1.1618608859160728
+      }
+    ],
+    "section": {
+      "shape": "laminate",
+      "area_factor": null,
+      "alpha": null,
+      "centroid_ratio": null
+    },
+    "siyah": null,
+    "elements": 48,
+    "contact": true
+  },
+  "string": {
+    "material": "fastflight",
+    "strands": 16,
+    "strand_EA_N": null,
+    "strand_density_kg_per_m": null,
+    "damping_ratio": null,
+    "serving_mass_g": 0.0,
+    "tip_mass_g": 0.0
+  },
+  "draw": {
+    "brace_height_mm": 210.0,
+    "draw_length_mm": 711.0,
+    "steps": 80
+  },
+  "arrow": {
+    "mass_g": 26.0,
+    "nock_clamp_N": 0.0
+  },
+  "materials": {},
+  "settings": {
+    "safety_factor": 1.0,
+    "brace_steps": 20
+  },
+  "dynamics": {
+    "enabled": true,
+    "limb_damping_ratio": 0.02,
+    "time_span_factor": 1.5,
+    "steps_per_period": 200,
+    "tolerance": 0.00001,
+    "max_time_s": 0.1,
+    "snapshots": 60
+  }
+}
