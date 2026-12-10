@@ -23,7 +23,7 @@ bowsim = "bowsim.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-bowsim = ["web/*.html", "web/*.css", "web/*.js", "web/vendor/*"]
+bowsim = ["web/*.html", "web/*.css", "web/*.js", "web/vendor/*", "wiki/*.md", "wiki/img/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

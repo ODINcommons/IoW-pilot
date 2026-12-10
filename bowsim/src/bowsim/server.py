@@ -14,7 +14,12 @@ model files):
 ``GET  /api/jobs/{id}?since=n``          status, progress, rows evaluated after ``n``, result
 ``POST /api/jobs/{id}/cancel``           stop early (the designs finished so far are kept)
 ``GET  /api/jobs/{id}/model/{eval}``     model of one evaluated design, ready to load
+``GET  /api/wiki``                       the wiki's pages, in reading order
+``GET  /api/wiki/{page}``                one wiki page as HTML (figures under ``/wiki/img/``)
 =======================================  =====================================================
+
+``/api/info`` also carries ``explain``: a label, unit and one-line explanation for
+every metric (from :mod:`bowsim.explain`), for tooltips.
 
 Simulations run in a worker thread and are cached by model, so pinning or
 re-opening a design does not re-run it.  Optimisation and sweep jobs run in
@@ -44,6 +49,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as _PydModel, ValidationError
 
 from . import __version__
+from . import explain, wikigen
 from .api import as_model, simulate
 from .materials import MATERIALS, STRING_MATERIALS
 from .metrics import DYNAMIC_KEYS
@@ -240,6 +246,8 @@ def create_app(examples_dir: str | os.PathLike | None = None,
             "outputs": list(DEFAULT_OUTPUTS),
             "dynamic_outputs": list(DYNAMIC_KEYS),
             "cpu_count": os.cpu_count() or 1,
+            "explain": {k: {"label": e["label"], "unit": e["unit"], "short": e["short"],
+                            "group": e["group"]} for k, e in explain.M.items()},
         }
 
     @app.get("/api/examples/{name}")
@@ -325,6 +333,21 @@ def create_app(examples_dir: str | os.PathLike | None = None,
         if row is None:
             raise HTTPException(404, f"no design {eval_id} in job {job_id}")
         return row_model(j.base, row).model_dump(mode="json")
+
+    # -- the wiki
+    @app.get("/api/wiki")
+    def wiki_pages():
+        return wikigen.pages()
+
+    @app.get("/api/wiki/{page}")
+    def wiki_page(page: str):
+        try:
+            return wikigen.render_page(page)
+        except KeyError:
+            raise HTTPException(404, f"no wiki page {page!r}")
+
+    if (wikigen.WIKI / "img").is_dir():
+        app.mount("/wiki/img", StaticFiles(directory=wikigen.WIKI / "img"), name="wiki-img")
 
     # -- the workspace
     if WEB.is_dir():

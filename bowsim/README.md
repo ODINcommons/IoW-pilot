@@ -15,6 +15,12 @@ and design ranking.
 > or asymmetric bows and off-centre nocking points, the CLI, a JSON web API with a
 > browser workspace (`bowsim serve`) and a Streamlit workspace. See the [roadmap](#roadmap).
 
+> **New to bows or to engineering?** Start with the **[bowsim wiki](src/bowsim/wiki/Home.md)**:
+> how a bow works, bow types, materials, design trade-offs, the shot, optimisation,
+> tiller, every result explained in plain English, the limits of the model, building
+> and safety. The same pages are in the workspace's **Learn** tab, and every result
+> there has a **?** that opens its explanation.
+
 ![The web workspace](docs/example-output/workspace_results.png)
 
 ![Horn-wood-sinew bow with siyahs](docs/example-output/horn_bow_siyah.report.png)
@@ -70,11 +76,15 @@ bowsim/
 │   ├── webdata.py            # results -> JSON payloads (shapes, stresses, shot frames) for the browser
 │   ├── server.py             # FastAPI service: JSON API, background jobs, serves the workspace
 │   ├── web/                  # browser workspace: index.html, app.js, bowview.js, charts.js, style.css
+│   ├── wiki/                 # the plain-English wiki (Markdown + figures), also served in the Learn tab
+│   ├── explain.py            # plain-English explanation of every result (tooltips, results reference)
+│   ├── wikigen.py            # generated wiki pages and figures (`bowsim wiki`)
+│   ├── mdlite.py             # small, safe Markdown renderer for the Learn tab
 │   ├── api.py                # simulate(), variant(), dotted-path helpers
-│   └── cli.py                # bowsim run | sweep | optimize | serve | schema | materials | golden
+│   └── cli.py                # bowsim run | sweep | optimize | serve | wiki | schema | materials | golden
 ├── app/streamlit_app.py      # Streamlit workspace (the original UI)
 ├── examples/                 # 5 bows + sweep and optimiser specs
-├── tests/                    # 86 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow, web API
+├── tests/                    # 96 tests: FD checks, beam theory, invariants, dynamics, optimiser, full bow, web API, wiki
 └── docs/example-output/      # report PNGs for the examples
 ```
 
@@ -95,6 +105,7 @@ bowsim materials                                      # material library
 bowsim golden --riser-length 560                      # golden-ratio riser layout
 bowsim optimize examples/optimize/recurve_speed.json -j 4 --save best.json --plot opt.png
 bowsim schema > bow.schema.json                       # JSON Schema of the model
+bowsim wiki --figures                                 # regenerate the wiki's generated pages and figures
 streamlit run app/streamlit_app.py                    # Streamlit workspace
 pytest                                                # test suite (about 1.5 min)
 ```
@@ -468,6 +479,9 @@ Windows, macOS and Linux with nothing but the Python packages.
   loaded into the editor or pinned for comparison, and a run can be stopped early
   (the designs already evaluated are kept).
 * **Model JSON.** The full model with defaults, editable, with schema validation.
+* **Learn.** The [wiki](src/bowsim/wiki/Home.md), rendered in the app. Every result
+  tile and comparison row has a **?** linking to its plain-English entry, and a
+  hover tooltip with the one-line version.
 
 **Colour.** Stress uses one blue ramp from 0 to 100 % of the working limit, and
 the status red (with a ⚠ label) above it, instead of a rainbow scale. Pinned
@@ -487,6 +501,7 @@ designs keep their colour when others are removed. There is a dark theme.
 | `GET /api/jobs/{id}?since=n` | status, progress, the designs evaluated after `n`, the result |
 | `POST /api/jobs/{id}/cancel` | stop early, keeping the finished designs |
 | `GET /api/jobs/{id}/model/{eval}` | the model of any evaluated design, ready to simulate or save |
+| `GET /api/wiki`, `GET /api/wiki/{page}` | the wiki's pages in reading order; one page as HTML (figures under `/wiki/img/`) |
 
 ```python
 import httpx, json

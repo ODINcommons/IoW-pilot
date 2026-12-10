@@ -212,6 +212,19 @@ def cmd_serve(a):
           processes=a.jobs)
 
 
+def cmd_wiki(a):
+    from pathlib import Path
+    from . import wikigen
+    for p in wikigen.write_pages():
+        print(f"wrote {p}")
+    if a.figures:
+        ex = Path(a.examples) if a.examples else Path(__file__).resolve().parents[2] / "examples"
+        if not ex.is_dir():
+            sys.exit(f"no examples folder at {ex}: pass --examples")
+        wikigen.make_figures(ex)
+    print(f"the wiki is in {wikigen.WIKI} (start at Home.md), and in the workspace's Learn tab")
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="bowsim", description="Bow physics & design simulator")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -250,6 +263,11 @@ def main(argv=None):
     w.add_argument("-j", "--jobs", type=int, default=None,
                    help="processes for optimisation/sweep jobs (default: all cores)")
     w.set_defaults(fn=cmd_serve)
+    wk = sub.add_parser("wiki", help="regenerate the wiki's generated pages (and figures)")
+    wk.add_argument("--figures", action="store_true",
+                    help="also redraw the figures from simulations (about 30 s)")
+    wk.add_argument("--examples", default=None, help="folder of the example bow JSON files")
+    wk.set_defaults(fn=cmd_wiki)
     sc = sub.add_parser("schema", help="print the bow model JSON Schema")
     sc.set_defaults(fn=cmd_schema)
     m = sub.add_parser("materials", help="list the material library")

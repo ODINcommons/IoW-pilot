@@ -109,7 +109,7 @@ main { padding: 12px 20px 40px; min-width: 0; }
 .tabs button[aria-selected="true"] { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
 .badge { background: var(--accent); color: #fff; border-radius: 9px; font-size: 11px; padding: 1px 6px; margin-left: 4px; }
 
-main.stale .tab { opacity: .55; transition: opacity .2s; }
+main.stale .tab:not(#tab-learn) { opacity: .55; transition: opacity .2s; }
 
 .card {
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
@@ -204,3 +204,41 @@ fieldset input[type="number"] { width: 80px; }
 
 textarea#json { width: 100%; height: 60vh; font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 12.5px; }
 .err { color: var(--critical); font-size: 13px; white-space: pre-wrap; }
+
+/* "?" help links on result tiles and table rows */
+.help {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 15px; height: 15px; margin-left: 5px; border-radius: 50%;
+  border: 1px solid var(--axis); color: var(--text-secondary);
+  font-size: 10px; font-weight: 600; text-decoration: none; vertical-align: 1px;
+}
+.help:hover, .help:focus-visible { border-color: var(--accent); color: var(--accent); }
+
+/* Learn tab: the wiki */
+.learn { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 16px; align-items: start; }
+.learn-nav { position: sticky; top: 66px; display: flex; flex-direction: column; gap: 1px; }
+.learn-nav a {
+  padding: 5px 10px; border-radius: 6px; color: var(--text-primary); text-decoration: none; font-size: 13px;
+}
+.learn-nav a:hover { background: var(--surface-2); }
+.learn-nav a[aria-current="page"] { background: var(--surface-1); border: 1px solid var(--border); font-weight: 600; }
+.wiki { padding: 20px 28px 28px; font-size: 15px; line-height: 1.6; max-width: 900px; }
+.wiki h1 { font-size: 26px; margin: 0 0 12px; }
+.wiki h2 { font-size: 19px; margin: 22px 0 8px; }
+.wiki h3 { font-size: 16px; margin: 20px 0 6px; }
+.wiki h1, .wiki h2, .wiki h3, .wiki a[id] { scroll-margin-top: 70px; }
+.wiki p, .wiki ul, .wiki ol { margin: 0 0 12px; }
+.wiki li { margin-bottom: 4px; }
+.wiki hr { border: 0; border-top: 1px solid var(--grid); margin: 18px 0; }
+.wiki img { max-width: 100%; height: auto; display: block; margin: 8px 0; background: #fff; border-radius: 8px; padding: 8px; }
+.wiki code { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; font-size: 0.9em; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+.wiki pre { background: var(--surface-2); padding: 10px 12px; border-radius: 8px; overflow-x: auto; }
+.wiki pre code { background: none; padding: 0; }
+.wiki blockquote { margin: 0 0 12px; padding: 4px 14px; border-left: 3px solid var(--axis); color: var(--text-secondary); }
+.wiki .table-wrap { overflow-x: auto; margin: 0 0 14px; }
+.wiki table { border-collapse: collapse; font-size: 13.5px; line-height: 1.4; }
+.wiki th, .wiki td { padding: 6px 10px; border-bottom: 1px solid var(--grid); text-align: left; vertical-align: top; }
+.wiki th { color: var(--text-secondary); font-weight: 500; }
+.wiki .target { background: color-mix(in srgb, var(--accent) 12%, transparent); border-radius: 4px; }
+.wiki h3:has(+ p > a[id]:first-child) { margin-top: 26px; }
+@media (max-width: 900px) { .learn { grid-template-columns: 1fr; } .learn-nav { position: static; flex-flow: row wrap; } }

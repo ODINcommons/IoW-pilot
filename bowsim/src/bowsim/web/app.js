@@ -188,14 +188,32 @@ function renderTab(name, shown = false) {
     S.dirty.delete(name);
     ({ results: renderResults, shot: renderShot, compare: renderCompare,
        optimise: renderOptimise, json: renderJson })[name]();
+  } else if (name === "learn") {
+    renderLearn();
   } else if (shown) {
     resizeAll($(`#tab-${name}`));
   }
 }
 
 // ------------------------------------------------------------------ results
+// "?" links: each result label points at its entry in the wiki's results reference
+const HELP_ALIAS = { "Max stress (static)": "max_stress_utilisation", "Max stress (shot)": "max_stress_utilisation_dynamic",
+  "Nock line": "nock_angle_brace_deg", "Bow turns in hand": "bow_rotation_during_draw_deg" };
+function helpKey(label) {
+  if (label in HELP_ALIAS) return HELP_ALIAS[label];
+  const ex = (S.info && S.info.explain) || {};
+  return Object.keys(ex).find((k) => ex[k].label === label) || null;
+}
+function help(label) {
+  const k = helpKey(label);
+  if (!k) return "";
+  const e = S.info.explain[k];
+  return `<a class="help" href="#learn/results-reference/${k}" title="${esc(e.short)} Click for more."
+    aria-label="What is ${esc(e.label)}?">?</a>`;
+}
 function tile(k, v, unit = "", sub = "", chip = "") {
-  return `<div class="tile"><div class="k">${k}</div><div class="v">${v}${unit ? `<small>${unit}</small>` : ""}</div>${sub ? `<div class="sub">${sub}</div>` : ""}${chip}</div>`;
+  const key = helpKey(k), tip = key ? ` title="${esc(S.info.explain[key].short)}"` : "";
+  return `<div class="tile"${tip}><div class="k">${k}${help(k)}</div><div class="v">${v}${unit ? `<small>${unit}</small>` : ""}</div>${sub ? `<div class="sub">${sub}</div>` : ""}${chip}</div>`;
 }
 function stressChip(r) {
   if (r == null) return "";
@@ -446,7 +464,7 @@ function renderCompare() {
   for (const [label, k, unit, d, mul = 1] of CMP) {
     const vals = pins.map((p) => p.res.metrics[k]);
     if (vals.every((v) => v == null)) continue;
-    h += `<tr><td>${label}${unit ? ` <span class="muted">[${unit}]</span>` : ""}</td>` + vals.map((v, i) => {
+    h += `<tr><td>${label}${help(label)}${unit ? ` <span class="muted">[${unit}]</span>` : ""}</td>` + vals.map((v, i) => {
       if (v == null) return "<td>–</td>";
       let delta = "";
       if (i > 0 && ref[k] != null) {
@@ -668,13 +686,66 @@ function renderJson() {
 }
 
 // ------------------------------------------------------------------ wiring
+// ------------------------------------------------------------------ learn (the wiki)
+// Routes: #learn/<page> and #learn/<page>/<anchor>. Links between wiki pages are
+// rewritten to these by the server, so they work inside the app and on GitHub.
+function learnRoute() {
+  const [, page = "Home", anchor = ""] = location.hash.slice(1).split("/");
+  return [decodeURIComponent(page), decodeURIComponent(anchor)];
+}
+
+async function renderLearn() {
+  const [page, anchor] = learnRoute();
+  const art = $("#learn-page");
+  try {
+    if (!S.wiki) S.wiki = { pages: await api("/api/wiki"), cache: {} };
+    if (!S.wiki.cache[page]) S.wiki.cache[page] = await api(`/api/wiki/${encodeURIComponent(page)}`);
+  } catch (err) {
+    art.innerHTML = `<h1>Page not found</h1><p>${esc(err.message)}. <a href="#learn/Home">Back to the start</a>.</p>`;
+    return;
+  }
+  $("#learn-nav").innerHTML = S.wiki.pages.map((p) =>
+    `<a href="#learn/${p.slug}"${p.slug === page ? ' aria-current="page"' : ""}>${esc(p.title)}</a>`).join("");
+  if (art.dataset.page !== page) {
+    art.innerHTML = S.wiki.cache[page].html;   // rendered and escaped by the server
+    art.dataset.page = page;
+    document.title = `${S.wiki.cache[page].title} · bowsim`;
+  }
+  const el = anchor && art.querySelector(`[id="${CSS.escape(anchor)}"]`);
+  art.querySelectorAll(".target").forEach((e) => e.classList.remove("target"));
+  if (el) {
+    const block = el.tagName === "A" ? el.parentElement : el;
+    const head = el.tagName === "A" && block.previousElementSibling && /^H\d$/.test(block.previousElementSibling.tagName)
+      ? block.previousElementSibling : block;
+    head.classList.add("target");
+    head.scrollIntoView({ block: "start" });
+  } else {
+    window.scrollTo(0, 0);
+  }
+  S.learnHash = location.hash;
+}
+
+function route() {
+  if (location.hash.startsWith("#learn")) {
+    if (S.tab !== "learn") { S.prevTab = S.tab; showTab("learn"); } else renderLearn();
+  } else if (S.tab === "learn") {
+    showTab(S.prevTab || "results");
+  }
+}
+
 function bind() {
   const ed = $("#editor");
   ed.addEventListener("change", onEditorInput);
   ed.addEventListener("input", (e) => { if (e.target.type === "number" || e.target.type === "text") onEditorInput(e); });
   ed.addEventListener("click", (e) => { if (e.target.id === "f-reset") { S.edit = freshEdit(); renderEditor(); schedule(0); } });
 
-  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+    const name = b.dataset.tab;
+    if (name === "learn") { location.hash = S.learnHash || "#learn/Home"; return; }
+    if (location.hash) history.pushState(null, "", location.pathname + location.search);
+    showTab(name);
+  }));
+  window.addEventListener("hashchange", route);
   $("#example").addEventListener("change", async (e) => {
     try { setBase(await api(`/api/examples/${e.target.value}`)); } catch (err) { setStatus(err.message, "error"); }
   });
@@ -799,6 +870,7 @@ async function main() {
   if (!first) { setStatus("No example designs found: open a bow JSON.", "error"); return; }
   setBase(await api(`/api/examples/${first}`));
   restorePins();
+  if (location.hash.startsWith("#learn")) route();
 }
 
 main();

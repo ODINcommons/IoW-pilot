@@ -32,6 +32,7 @@
       <button role="tab" data-tab="compare">Compare <span id="pin-count" class="badge" hidden></span></button>
       <button role="tab" data-tab="optimise">Optimise</button>
       <button role="tab" data-tab="json">Model JSON</button>
+      <button role="tab" data-tab="learn">Learn</button>
     </nav>
 
     <!-- Results -->
@@ -169,6 +170,14 @@
         <p class="caption">The complete model, with every default filled in. Edit and apply to replace the design (the editor's scale factors reset). <a href="/api/schema" target="_blank">JSON Schema</a> · <a href="/docs" target="_blank">API docs</a></p>
         <textarea id="json" spellcheck="false"></textarea>
         <div class="btn-row"><button id="json-apply" class="btn btn-primary">Apply</button><span id="json-err" class="err"></span></div>
+      </div>
+    </section>
+
+    <!-- Learn: the wiki -->
+    <section id="tab-learn" class="tab" role="tabpanel" hidden>
+      <div class="learn">
+        <nav id="learn-nav" class="learn-nav" aria-label="Wiki pages"></nav>
+        <article id="learn-page" class="card wiki"></article>
       </div>
     </section>
   </main>
