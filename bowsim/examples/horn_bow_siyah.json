@@ -1,0 +1,101 @@
+{
+  "name": "Horn-wood-sinew composite with siyahs",
+  "comment": "Static-recurve composite: reflexed limbs (+60 deg arc), rigid siyah ears kinked 50 deg toward the back, 10 mm string bridges. Braces onto the bridges.",
+  "riser": {
+    "length_mm": 160,
+    "setback_mm": 0,
+    "limb_angle_deg": 10,
+    "fadeout_mm": 50,
+    "fadeout_stiffness_factor": 4
+  },
+  "limb": {
+    "profile": [
+      {
+        "type": "arc",
+        "length_mm": 440,
+        "turn_deg": 60
+      }
+    ],
+    "width": {
+      "pos": [
+        0,
+        0.5,
+        0.7,
+        0.72,
+        1
+      ],
+      "mm": [
+        32,
+        30,
+        24,
+        22,
+        20
+      ]
+    },
+    "layers": [
+      {
+        "material": "sinew",
+        "thickness": {
+          "pos": [
+            0,
+            1
+          ],
+          "mm": [
+            3.6,
+            2.8
+          ]
+        }
+      },
+      {
+        "material": "bamboo",
+        "thickness": {
+          "pos": [
+            0,
+            0.7,
+            1
+          ],
+          "mm": [
+            3.2,
+            2.4,
+            12
+          ]
+        }
+      },
+      {
+        "material": "horn",
+        "thickness": {
+          "pos": [
+            0,
+            0.7,
+            1
+          ],
+          "mm": [
+            5.2,
+            4.0,
+            4
+          ]
+        }
+      }
+    ],
+    "siyah": {
+      "length_mm": 170,
+      "angle_deg": 50,
+      "bridge_height_mm": 10,
+      "mass_g": 18,
+      "inertia_kgm2": 4e-05
+    },
+    "elements": 48
+  },
+  "string": {
+    "material": "dacron",
+    "strands": 18
+  },
+  "draw": {
+    "brace_height_mm": 150,
+    "draw_length_mm": 711,
+    "steps": 80
+  },
+  "arrow": {
+    "mass_g": 30
+  }
+}

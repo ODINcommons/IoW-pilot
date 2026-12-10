@@ -1,0 +1,221 @@
+"""Parameter sweeps, constraint filtering and ranking.
+
+Python:
+
+    from bowsim import sweep, BowModel
+    rows = sweep("examples/glass_recurve.json",
+                 {"riser.setback_mm": [0, 5, 10, 15, 20, 25],
+                  "limb.layers.0.material": ["e_glass", "carbon_sm"]},
+                 normalize_draw_weight_lbf=35, processes=4)
+    best = rank(rows, by="-static_quality_q", constraints={"max_stress_utilisation": {"max": 1.0}})
+
+JSON (``bowsim sweep spec.json``):
+
+    {
+      "base": "glass_recurve.json",
+      "mode": "grid",                              # or "zip"
+      "parameters": {
+        "riser.setback_mm": {"linspace": [0, 25, 6]},
+        "limb.layers.0.material": ["e_glass", "carbon_sm"]
+      },
+      "normalize_draw_weight_lbf": 35,
+      "constraints": {"max_stress_utilisation": {"max": 1.0}},
+      "rank_by": ["-static_quality_q"],
+      "outputs": ["draw_weight_lbf", "stored_energy_J", "static_quality_q"]
+    }
+
+Parameter paths use dots, list indices are numbers (``limb.layers.0.material``).
+``rank_by`` keys prefixed with ``-`` are maximised, others minimised.
+"""
+
+from __future__ import annotations
+
+import copy
+import itertools
+import json
+import os
+import traceback
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Sequence, Union
+
+import numpy as np
+
+from .api import as_model, get_path, set_path, simulate
+from .metrics import N_PER_LBF
+from .model import BowModel
+
+DEFAULT_OUTPUTS = [
+    "draw_weight_lbf", "stored_energy_J", "se_per_pdf_in", "static_quality_q",
+    "hump_ratio", "stacking_rate_lbf_per_in", "max_stress_utilisation",
+    "string_tension_max_static_N", "limb_mass_g", "braced_stable", "lateral_stability_ok",
+]
+
+
+def expand_values(spec) -> list:
+    if isinstance(spec, dict):
+        if "linspace" in spec:
+            a, b, n = spec["linspace"]
+            return np.linspace(a, b, int(n)).round(10).tolist()
+        if "arange" in spec:
+            a, b, st = spec["arange"]
+            return np.arange(a, b + 1e-12, st).round(10).tolist()
+        if "values" in spec:
+            return list(spec["values"])
+        raise ValueError(f"unknown parameter spec {spec}")
+    if isinstance(spec, (list, tuple)):
+        return list(spec)
+    return [spec]
+
+
+def design_points(parameters: Dict[str, Any], mode: str = "grid") -> List[Dict[str, Any]]:
+    keys = list(parameters)
+    vals = [expand_values(parameters[k]) for k in keys]
+    if mode == "grid":
+        combos = itertools.product(*vals)
+    elif mode == "zip":
+        n = {len(v) for v in vals}
+        if len(n) != 1:
+            raise ValueError("zip mode needs equally long value lists")
+        combos = zip(*vals)
+    else:
+        raise ValueError(mode)
+    return [dict(zip(keys, c)) for c in combos]
+
+
+def _scale_width(d: dict, k: float):
+    w = d["limb"]["width"]
+    if isinstance(w, dict):
+        w["mm"] = [v * k for v in w["mm"]]
+    else:
+        d["limb"]["width"] = w * k
+
+
+def _run_one(args):
+    base, changes, normalize, outputs = args
+    row = {"params": changes, "status": "ok", "warnings": []}
+    try:
+        d = copy.deepcopy(base)
+        for k, v in changes.items():
+            set_path(d, k, v)
+        res = simulate(BowModel.model_validate(d))
+        if normalize:
+            # draw force scales ~linearly with limb width (stresses do not):
+            # two secant-free corrections land within ~0.1 % of the target
+            for _ in range(2):
+                k = normalize / res.metrics["draw_weight_lbf"]
+                if abs(k - 1) < 1e-3:
+                    break
+                _scale_width(d, k)
+                res = simulate(BowModel.model_validate(d))
+            row["width_scale"] = (d["limb"]["width"]["mm"][0] / base["limb"]["width"]["mm"][0]
+                                  if isinstance(d["limb"]["width"], dict)
+                                  else d["limb"]["width"] / base["limb"]["width"])
+        m = res.metrics
+        row["metrics"] = {k: m.get(k) for k in outputs}
+        row["warnings"] = res.warnings
+    except Exception as e:  # keep sweeping; record the failure
+        row["status"] = "failed"
+        row["error"] = f"{type(e).__name__}: {e}"
+        row["metrics"] = {k: None for k in outputs}
+    return row
+
+
+def sweep(base: Union[BowModel, dict, str], parameters: Dict[str, Any] | None = None,
+          mode: str = "grid", points: Sequence[Dict[str, Any]] | None = None,
+          normalize_draw_weight_lbf: float | None = None,
+          outputs: Sequence[str] = DEFAULT_OUTPUTS, processes: int | None = None,
+          progress: bool = False) -> List[dict]:
+    """Run a design sweep; returns one row dict per design point."""
+    base_d = as_model(base).model_dump(mode="json")
+    pts = list(points) if points is not None else design_points(parameters or {}, mode)
+    jobs = [(base_d, p, normalize_draw_weight_lbf, list(outputs)) for p in pts]
+    if processes is None:
+        processes = min(len(jobs), os.cpu_count() or 1)
+    rows = []
+    if processes <= 1 or len(jobs) == 1:
+        for i, j in enumerate(jobs):
+            rows.append(_run_one(j))
+            if progress:
+                print(f"[{i+1}/{len(jobs)}] {j[1]} -> {rows[-1]['status']}", flush=True)
+    else:
+        with ProcessPoolExecutor(processes) as ex:
+            for i, r in enumerate(ex.map(_run_one, jobs)):
+                rows.append(r)
+                if progress:
+                    print(f"[{i+1}/{len(jobs)}] {r['params']} -> {r['status']}", flush=True)
+    return rows
+
+
+def feasible(row: dict, constraints: Dict[str, Dict[str, float]] | None) -> bool:
+    if row["status"] != "ok":
+        return False
+    for key, lim in (constraints or {}).items():
+        v = row["metrics"].get(key)
+        if v is None:
+            return False
+        if isinstance(v, bool):
+            if "equals" in lim and v != lim["equals"]:
+                return False
+            continue
+        if "min" in lim and v < lim["min"]:
+            return False
+        if "max" in lim and v > lim["max"]:
+            return False
+    return True
+
+
+def rank(rows: List[dict], by: Union[str, Sequence[str]] = "-stored_energy_J",
+         constraints: Dict[str, Dict[str, float]] | None = None) -> List[dict]:
+    """Feasible rows sorted by one or more keys ('-' prefix = maximise)."""
+    keys = [by] if isinstance(by, str) else list(by)
+    ok = [r for r in rows if feasible(r, constraints)]
+
+    def sort_key(r):
+        out = []
+        for k in keys:
+            sign = -1.0 if k.startswith("-") else 1.0
+            v = r["metrics"].get(k.lstrip("-"))
+            out.append(np.inf if v is None else sign * float(v))
+        return out
+
+    ok.sort(key=sort_key)
+    for i, r in enumerate(ok):
+        r["rank"] = i + 1
+    return ok
+
+
+def rows_to_csv(rows: List[dict], path):
+    import csv
+    pkeys = sorted({k for r in rows for k in r["params"]})
+    mkeys = list(dict.fromkeys(k for r in rows for k in r["metrics"]))
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["rank"] + pkeys + ["width_scale"] + mkeys + ["status", "warnings"])
+        for r in rows:
+            w.writerow([r.get("rank", "")] + [r["params"].get(k, "") for k in pkeys] +
+                       [r.get("width_scale", "")] + [r["metrics"].get(k, "") for k in mkeys] +
+                       [r["status"], " | ".join(r.get("warnings", [])) or r.get("error", "")])
+
+
+def run_spec(spec: Union[dict, str], processes: int | None = None, progress=False):
+    if isinstance(spec, (str, Path)):
+        spec_path = Path(spec)
+        spec = json.loads(spec_path.read_text())
+        base = spec["base"]
+        if isinstance(base, str) and not Path(base).is_absolute():
+            base = str(spec_path.parent / base)
+    else:
+        base = spec["base"]
+    rank_by = spec.get("rank_by", "-stored_energy_J")
+    rank_by = [rank_by] if isinstance(rank_by, str) else list(rank_by)
+    outputs = list(spec.get("outputs", DEFAULT_OUTPUTS))
+    for k in [r.lstrip("-") for r in rank_by] + list(spec.get("constraints", {})):
+        if k not in outputs:
+            outputs.append(k)
+    rows = sweep(base, spec.get("parameters"), spec.get("mode", "grid"),
+                 points=spec.get("points"),
+                 normalize_draw_weight_lbf=spec.get("normalize_draw_weight_lbf"),
+                 outputs=outputs, processes=processes, progress=progress)
+    ranked = rank(rows, rank_by, spec.get("constraints"))
+    return rows, ranked

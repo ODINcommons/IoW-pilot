@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bowsim"
+version = "0.1.0"
+description = "Programmable bow physics & design simulator: nonlinear FEM statics, force-draw, stresses, sweeps"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "CC-BY-SA-4.0" }
+dependencies = ["numpy>=1.24", "scipy>=1.10", "matplotlib>=3.7", "pydantic>=2.5"]
+
+[project.optional-dependencies]
+ui = ["streamlit>=1.30"]
+test = ["pytest>=7"]
+
+[project.scripts]
+bowsim = "bowsim.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

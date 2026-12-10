@@ -1,0 +1,28 @@
+{
+  "base": "../horn_bow_siyah.json",
+  "mode": "grid",
+  "parameters": {
+    "limb.siyah.angle_deg": {
+      "linspace": [
+        20,
+        40,
+        5
+      ]
+    },
+    "draw.steps": [
+      40
+    ]
+  },
+  "rank_by": [
+    "-static_quality_q"
+  ],
+  "outputs": [
+    "draw_weight_lbf",
+    "stored_energy_J",
+    "static_quality_q",
+    "hump_ratio",
+    "max_stress_utilisation",
+    "string_tension_max_static_N"
+  ],
+  "normalize_draw_weight_lbf": 33
+}
